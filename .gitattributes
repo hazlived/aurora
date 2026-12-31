@@ -1,0 +1,28 @@
+* text=auto
+
+# Source, docs & scripts
+*.cpp text eol=lf
+*.h   text eol=lf
+*.md  text eol=lf
+*.txt text eol=lf
+*.json text eol=lf
+*.glsl text eol=lf
+CMakeLists.txt text eol=lf
+
+# Windows-native scripts & manifests
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.rc  text eol=crlf
+*.iss text eol=crlf
+*.manifest text eol=crlf
+
+# Binary assets & import libraries
+*.png  binary
+*.ico  binary
+*.lib  binary
+*.exp  binary
+*.def  binary
+*.mp4  binary
+*.mkv  binary
+*.avi  binary
+*.flac binary

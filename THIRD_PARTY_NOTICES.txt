@@ -1,0 +1,31 @@
+Aurora Player — Third-Party Software Notices
+============================================
+
+1. libmpv (libmpv-2.dll)
+   Version: v0.42.0-322-g19b9da241
+   Origin: https://github.com/mpv-player/mpv (built via media-autobuild_suite)
+   License: GPL-2.0-or-later / LGPL-2.1-or-later (note: this MABS build did not
+   specify -Dgpl=false, so treat the bundled libmpv binary as GPL-covered unless
+   rebuilt with LGPL-only flags).
+
+2. FFmpeg (avcodec-63.dll, avdevice-63.dll, avfilter-12.dll, avformat-63.dll,
+           avutil-61.dll, swresample-7.dll, swscale-10.dll, ffmpeg.exe, ffprobe.exe)
+   Version: N-131237-g702ee0d52 (FFmpeg 8.x ABI)
+   Origin: https://ffmpeg.org/
+   Configuration: --disable-static --enable-shared --disable-autodetect
+                  --enable-bzlib --enable-d3d11va --enable-dxva2 --enable-iconv
+                  --enable-lzma --enable-mediafoundation --enable-zlib --enable-schannel
+   License: LGPL-2.1-or-later
+
+3. libplacebo (statically linked into libmpv-2.dll)
+   Version: v7.420.0 (v7.387.0-379-g8c3c057)
+   Origin: https://code.videolan.org/videolan/libplacebo
+   License: LGPL-2.1-or-later
+
+4. Windows SQLite (winsqlite3.dll / winsqlite3.lib)
+   Origin: Windows 10/11 OS & Windows SDK 10.0.26100.0
+   License: Public Domain (SQLite)
+
+5. Bundled URL Extractor: yt-dlp (yt-dlp.exe)
+   Origin: https://github.com/yt-dlp/yt-dlp
+   License: Unlicense

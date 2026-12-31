@@ -1,0 +1,26 @@
+# Build & packaging outputs
+/build/
+/out/
+/release/
+
+# Visual Studio / CMake / IDE user files
+.vs/
+*.user
+*.suo
+*.sln
+*.vcxproj*
+CMakeUserPresets.json
+
+# Runtime logs, SQLite state, temp files & user artifacts
+*.log
+*.db
+*.db-wal
+*.db-shm
+*.tmp
+Screenshots/
+
+# Large third-party runtime binaries (over GitHub's 100 MB file limit; shipped in GitHub Releases)
+/external/libmpv/bin/*.dll
+/external/ffmpeg/bin/*.exe
+/external/yt-dlp/*.exe
+/external/media-autobuild_suite/

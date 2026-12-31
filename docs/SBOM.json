@@ -1,0 +1,43 @@
+{
+  "bomFormat": "AuroraSBOM",
+  "specVersion": "1.0",
+  "product": {
+    "name": "Aurora Player",
+    "version": "0.2.0",
+    "target": "win64-x86_64"
+  },
+  "components": [
+    {
+      "name": "libmpv",
+      "version": "v0.42.0-322-g19b9da241",
+      "artifact": "libmpv-2.dll",
+      "license": "GPL-2.0-or-later (default MABS build)",
+      "source": "https://github.com/mpv-player/mpv"
+    },
+    {
+      "name": "FFmpeg",
+      "version": "N-131237-g702ee0d52",
+      "artifacts": [
+        "avcodec-63.dll", "avdevice-63.dll", "avfilter-12.dll",
+        "avformat-63.dll", "avutil-61.dll", "swresample-7.dll",
+        "swscale-10.dll", "ffmpeg.exe", "ffprobe.exe"
+      ],
+      "license": "LGPL-2.1-or-later",
+      "source": "https://ffmpeg.org/"
+    },
+    {
+      "name": "libplacebo",
+      "version": "v7.420.0",
+      "artifact": "linked into libmpv-2.dll",
+      "license": "LGPL-2.1-or-later",
+      "source": "https://code.videolan.org/videolan/libplacebo"
+    },
+    {
+      "name": "winsqlite3",
+      "version": "Windows SDK 10.0.26100.0",
+      "artifact": "winsqlite3.dll (OS system library)",
+      "license": "Public Domain",
+      "source": "https://www.sqlite.org/"
+    }
+  ]
+}

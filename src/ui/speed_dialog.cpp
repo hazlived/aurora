@@ -1,0 +1,388 @@
+#include "dialogs.h"
+#include "theme.h"
+#include "../utilities/string_utils.h"
+
+#include <windowsx.h>
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <vector>
+
+namespace aurora {
+namespace {
+
+constexpr wchar_t SpeedPopupClass[] = L"AuroraSpeedPopup";
+constexpr double SpeedDialogPresets[] = {0.25, 0.50, 0.75, 1.00, 1.25, 1.50, 2.00, 3.00, 4.00};
+
+void ensureSpeedPopupClass(HINSTANCE inst) {
+    static bool registered = false;
+    if (registered) return;
+    WNDCLASSEXW wc{sizeof(wc)};
+    wc.lpfnWndProc = DefWindowProcW;
+    wc.hInstance = inst;
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.lpszClassName = SpeedPopupClass;
+    RegisterClassExW(&wc);
+    registered = true;
+}
+
+int S(UINT dpi, int px) { return MulDiv(px, static_cast<int>(dpi), 96); }
+
+struct SpeedPopupState {
+    double currentSpeed = 1.0;
+    ThemeMode theme = ThemeMode::Dark;
+    UINT dpi = 96;
+    std::function<void(double)> onChange;
+
+    HWND customEdit{};
+    HWND applyBtn{};
+    HFONT fontBold{};
+    HFONT fontMono{};
+    HFONT fontSmall{};
+    HBRUSH editBrush{};
+
+    int popW = 300;
+    int popH = 210;
+    RECT closeBtnRect{};
+    RECT resetBtnRect{};
+    RECT sliderTrackRect{};
+    RECT statusRect{};
+    std::vector<RECT> presetRects;
+
+    bool draggingSlider = false;
+    int hoveredPreset = -1;
+    bool closeHovered = false;
+    bool resetHovered = false;
+    bool invalidInput = false;
+    bool done = false;
+};
+
+double speedFromSliderX(const SpeedPopupState& st, int x) {
+    const int w = (std::max)(1L, st.sliderTrackRect.right - st.sliderTrackRect.left);
+    const double t = std::clamp(static_cast<double>(x - st.sliderTrackRect.left) / static_cast<double>(w), 0.0, 1.0);
+    // 0.25x .. 4.00x rounded to 0.05x increments
+    const double raw = 0.25 + t * 3.75;
+    return std::clamp(std::round(raw * 20.0) / 20.0, 0.25, 4.00);
+}
+
+void syncSpeedUi(HWND hwnd, SpeedPopupState& st, double speed, bool updateEditText) {
+    st.currentSpeed = std::clamp(speed, 0.10, 8.00);
+    st.invalidInput = false;
+    if (updateEditText && st.customEdit) {
+        wchar_t buf[32]{};
+        std::swprintf(buf, std::size(buf), L"%.2f", st.currentSpeed);
+        SetWindowTextW(st.customEdit, buf);
+    }
+    if (st.onChange) st.onChange(st.currentSpeed);
+    InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+void applyCustomInput(HWND hwnd, SpeedPopupState& st) {
+    wchar_t buf[64]{};
+    GetWindowTextW(st.customEdit, buf, static_cast<int>(std::size(buf)));
+    const std::wstring text = trim(buf);
+    try {
+        size_t idx = 0;
+        const double val = std::stod(text, &idx);
+        if (idx == text.size() && std::isfinite(val) && val >= 0.10 && val <= 8.00) {
+            syncSpeedUi(hwnd, st, val, true);
+            return;
+        }
+    } catch (...) {}
+    st.invalidInput = true;
+    InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+void closePopup(HWND hwnd, SpeedPopupState* st) {
+    if (st) st->done = true;
+    if (hwnd && IsWindow(hwnd)) DestroyWindow(hwnd);
+    PostThreadMessageW(GetCurrentThreadId(), WM_NULL, 0, 0);
+}
+
+LRESULT CALLBACK speedPopupProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    auto* st = reinterpret_cast<SpeedPopupState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (!st) return DefWindowProcW(hwnd, msg, wParam, lParam);
+
+    if (msg == WM_ACTIVATE && LOWORD(wParam) == WA_INACTIVE) {
+        HWND other = reinterpret_cast<HWND>(lParam);
+        if (!other || (other != hwnd && !IsChild(hwnd, other))) {
+            closePopup(hwnd, st);
+            return 0;
+        }
+    }
+    if (msg == WM_ERASEBKGND) return 1;
+    if (msg == WM_CTLCOLOREDIT) {
+        HDC hdc = reinterpret_cast<HDC>(wParam);
+        const ThemePalette& pal = getThemePalette(st->theme);
+        SetBkColor(hdc, pal.background);
+        SetTextColor(hdc, pal.text);
+        return reinterpret_cast<LRESULT>(st->editBrush);
+    }
+    if (msg == WM_COMMAND) {
+        if (LOWORD(wParam) == 5120) {
+            applyCustomInput(hwnd, *st);
+            return 0;
+        }
+    }
+    if (msg == WM_MOUSEMOVE) {
+        POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+        if (st->draggingSlider) {
+            syncSpeedUi(hwnd, *st, speedFromSliderX(*st, pt.x), true);
+            return 0;
+        }
+        int np = -1;
+        for (size_t i = 0; i < st->presetRects.size(); ++i) {
+            if (PtInRect(&st->presetRects[i], pt)) { np = static_cast<int>(i); break; }
+        }
+        const bool hc = PtInRect(&st->closeBtnRect, pt) != FALSE;
+        const bool hr = PtInRect(&st->resetBtnRect, pt) != FALSE;
+        if (np != st->hoveredPreset || hc != st->closeHovered || hr != st->resetHovered) {
+            st->hoveredPreset = np;
+            st->closeHovered = hc;
+            st->resetHovered = hr;
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        return 0;
+    }
+    if (msg == WM_LBUTTONDOWN) {
+        POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+        if (PtInRect(&st->sliderTrackRect, pt)) {
+            st->draggingSlider = true;
+            SetCapture(hwnd);
+            syncSpeedUi(hwnd, *st, speedFromSliderX(*st, pt.x), true);
+            return 0;
+        }
+        return 0;
+    }
+    if (msg == WM_LBUTTONUP) {
+        POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+        if (st->draggingSlider) {
+            ReleaseCapture();
+            st->draggingSlider = false;
+            syncSpeedUi(hwnd, *st, speedFromSliderX(*st, pt.x), true);
+            return 0;
+        }
+        if (PtInRect(&st->closeBtnRect, pt)) {
+            closePopup(hwnd, st);
+            return 0;
+        }
+        if (PtInRect(&st->resetBtnRect, pt)) {
+            syncSpeedUi(hwnd, *st, 1.0, true);
+            return 0;
+        }
+        for (size_t i = 0; i < st->presetRects.size(); ++i) {
+            if (PtInRect(&st->presetRects[i], pt)) {
+                syncSpeedUi(hwnd, *st, SpeedDialogPresets[i], true);
+                return 0;
+            }
+        }
+        return 0;
+    }
+    if (msg == WM_KEYDOWN && wParam == VK_ESCAPE) {
+        closePopup(hwnd, st);
+        return 0;
+    }
+    if (msg == WM_CLOSE || msg == WM_DESTROY) {
+        st->done = true;
+        PostThreadMessageW(GetCurrentThreadId(), WM_NULL, 0, 0);
+        if (msg == WM_CLOSE) DestroyWindow(hwnd);
+        return 0;
+    }
+    if (msg == WM_PAINT) {
+        PAINTSTRUCT ps{};
+        HDC dc = BeginPaint(hwnd, &ps);
+        RECT cr{};
+        GetClientRect(hwnd, &cr);
+        HDC mem = CreateCompatibleDC(dc);
+        HBITMAP bmp = CreateCompatibleBitmap(dc, cr.right, cr.bottom);
+        HGDIOBJ oldBmp = SelectObject(mem, bmp);
+
+        const ThemePalette& pal = getThemePalette(st->theme);
+        const UINT dpi = st->dpi;
+        const int shadow = S(dpi, 6);
+        const int border = S(dpi, 3);
+        const int pad = S(dpi, 10);
+
+        fillSolidRect(mem, cr, pal.background);
+        RECT box{0, 0, cr.right - shadow, cr.bottom - shadow};
+        drawBrutalBox(mem, box, pal.sidebar, pal.border, border, pal.shadow, shadow);
+
+        SetBkMode(mem, TRANSPARENT);
+        HGDIOBJ oldF = SelectObject(mem, st->fontBold);
+
+        // Header title + speed badge + 1x reset + close X
+        wchar_t head[64]{};
+        std::swprintf(head, std::size(head), L"SPEED // %.2fX", st->currentSpeed);
+        RECT hdrR{pad, pad, st->resetBtnRect.left - S(dpi, 6), pad + S(dpi, 24)};
+        SetTextColor(mem, pal.text);
+        DrawTextW(mem, head, -1, &hdrR, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+
+        drawBrutalButton(mem, st->resetBtnRect, L"1X", st->fontSmall, pal.accentDeep, RGB(0, 0, 0),
+                         pal.border, S(dpi, 2), 0, false, st->resetHovered);
+        drawBrutalButton(mem, st->closeBtnRect, L"X", st->fontSmall, pal.danger, RGB(255, 255, 255),
+                         pal.border, S(dpi, 2), 0, false, st->closeHovered);
+
+        // Preset speed grid
+        for (size_t i = 0; i < st->presetRects.size(); ++i) {
+            const bool active = std::abs(SpeedDialogPresets[i] - st->currentSpeed) < 0.015;
+            const bool hov = (st->hoveredPreset == static_cast<int>(i));
+            const COLORREF fill = active ? pal.lime : (hov ? pal.accentDeep : pal.panel);
+            wchar_t lbl[16]{};
+            std::swprintf(lbl, std::size(lbl), L"%.2gX", SpeedDialogPresets[i]);
+            drawBrutalButton(mem, st->presetRects[i], lbl, st->fontMono, fill, RGB(0, 0, 0),
+                             pal.border, S(dpi, 2), 0, active, hov);
+        }
+
+        // Custom neo-brutalist drag bar (0.25x .. 4.00x)
+        drawBrutalBox(mem, st->sliderTrackRect, pal.background, pal.border, S(dpi, 2), pal.shadow, 0);
+        const double t = std::clamp((st->currentSpeed - 0.25) / 3.75, 0.0, 1.0);
+        const int innerW = (std::max)(1L, st->sliderTrackRect.right - st->sliderTrackRect.left - S(dpi, 4));
+        const int fillW = static_cast<int>(std::lround(innerW * t));
+        if (fillW > 0) {
+            RECT prog{st->sliderTrackRect.left + S(dpi, 2), st->sliderTrackRect.top + S(dpi, 2),
+                      st->sliderTrackRect.left + S(dpi, 2) + fillW, st->sliderTrackRect.bottom - S(dpi, 2)};
+            fillSolidRect(mem, prog, pal.accent);
+        }
+        const int knobW = S(dpi, 12);
+        const int kx = std::clamp<int>(st->sliderTrackRect.left + S(dpi, 2) + fillW - knobW / 2,
+                                      st->sliderTrackRect.left, st->sliderTrackRect.right - knobW);
+        RECT knob{kx, st->sliderTrackRect.top - S(dpi, 3), kx + knobW, st->sliderTrackRect.bottom + S(dpi, 3)};
+        drawBrutalBox(mem, knob, pal.lime, pal.border, S(dpi, 2), pal.shadow, 0);
+
+        // Status / label left of custom input box
+        SelectObject(mem, st->fontSmall);
+        SetTextColor(mem, st->invalidInput ? pal.danger : pal.muted);
+        DrawTextW(mem, st->invalidInput ? L"ERR: 0.1-8.0" : L"CUSTOM (0.1-8):", -1, &st->statusRect,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+
+        SelectObject(mem, oldF);
+        BitBlt(dc, 0, 0, cr.right, cr.bottom, mem, 0, 0, SRCCOPY);
+        SelectObject(mem, oldBmp);
+        DeleteObject(bmp);
+        DeleteDC(mem);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+}  // namespace
+
+void showSpeedControlDialog(HWND parent, POINT anchorScreenPt, ThemeMode theme,
+                            double initialSpeed, std::function<void(double)> onSpeedChanged) {
+    HINSTANCE inst = GetModuleHandleW(nullptr);
+    ensureSpeedPopupClass(inst);
+
+    SpeedPopupState st;
+    st.currentSpeed = std::clamp(initialSpeed, 0.10, 8.00);
+    st.theme = theme;
+    st.dpi = parent ? GetDpiForWindow(parent) : 96;
+    if (st.dpi == 0) st.dpi = 96;
+    st.onChange = std::move(onSpeedChanged);
+
+    const UINT dpi = st.dpi;
+    const int shadow = S(dpi, 6);
+    const int pad = S(dpi, 10);
+    st.popW = S(dpi, 306) + shadow;
+    st.popH = S(dpi, 206) + shadow;
+
+    // Position popup directly above anchor (e.g. above SPEED button), clamped to monitor work area
+    HMONITOR mon = MonitorFromPoint(anchorScreenPt, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi{sizeof(mi)};
+    GetMonitorInfoW(mon, &mi);
+    const int x = std::clamp<int>(anchorScreenPt.x - S(dpi, 80), mi.rcWork.left + S(dpi, 4),
+                                  (std::max)(mi.rcWork.left, mi.rcWork.right - st.popW - S(dpi, 4)));
+    int y = anchorScreenPt.y - st.popH - S(dpi, 6);
+    if (y < mi.rcWork.top + S(dpi, 4)) y = anchorScreenPt.y + S(dpi, 42);
+    y = std::clamp<int>(y, mi.rcWork.top + S(dpi, 4), (std::max)(mi.rcWork.top, mi.rcWork.bottom - st.popH - S(dpi, 4)));
+
+    const ThemePalette& pal = getThemePalette(theme);
+    st.editBrush = CreateSolidBrush(pal.background);
+    st.fontBold = CreateFontW(-S(dpi, 13), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                              OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Bahnschrift SemiBold");
+    st.fontMono = CreateFontW(-S(dpi, 11), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                              OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, FIXED_PITCH, L"Cascadia Mono");
+    st.fontSmall = CreateFontW(-S(dpi, 11), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                               OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Bahnschrift SemiBold");
+
+    const int contentW = st.popW - shadow - pad * 2;
+    st.closeBtnRect = {pad + contentW - S(dpi, 26), pad, pad + contentW, pad + S(dpi, 24)};
+    st.resetBtnRect = {st.closeBtnRect.left - S(dpi, 36), pad, st.closeBtnRect.left - S(dpi, 4), pad + S(dpi, 24)};
+
+    // 3x3 preset grid? Or 5+4 presets across 2 crisp rows
+    st.presetRects.resize(std::size(SpeedDialogPresets));
+    const int cols = 5;
+    const int gap = S(dpi, 4);
+    const int pw = (contentW - gap * (cols - 1)) / cols;
+    const int ph = S(dpi, 28);
+    int py = pad + S(dpi, 32);
+    for (int i = 0; i < static_cast<int>(std::size(SpeedDialogPresets)); ++i) {
+        const int r = i / cols;
+        const int c = i % cols;
+        const int rx = pad + c * (pw + gap);
+        const int ry = py + r * (ph + gap);
+        st.presetRects[static_cast<size_t>(i)] = {rx, ry, rx + pw, ry + ph};
+    }
+
+    const int barY = py + 2 * (ph + gap) + S(dpi, 6);
+    st.sliderTrackRect = {pad, barY, pad + contentW, barY + S(dpi, 22)};
+
+    const int rowY = barY + S(dpi, 34);
+    st.statusRect = {pad, rowY, pad + S(dpi, 112), rowY + S(dpi, 26)};
+
+    HWND popup = CreateWindowExW(
+        WS_EX_TOPMOST | WS_EX_TOOLWINDOW, SpeedPopupClass, L"",
+        WS_POPUP | WS_CLIPCHILDREN, x, y, st.popW, st.popH, parent, nullptr, inst, nullptr);
+    if (!popup) {
+        DeleteObject(st.fontBold);
+        DeleteObject(st.fontMono);
+        DeleteObject(st.fontSmall);
+        DeleteObject(st.editBrush);
+        return;
+    }
+
+    SetWindowLongPtrW(popup, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&st));
+    SetWindowLongPtrW(popup, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(speedPopupProc));
+
+    wchar_t initBuf[32]{};
+    std::swprintf(initBuf, std::size(initBuf), L"%.2f", st.currentSpeed);
+    st.customEdit = CreateWindowExW(
+        WS_EX_CLIENTEDGE, L"EDIT", initBuf,
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
+        pad + S(dpi, 116), rowY, S(dpi, 84), S(dpi, 26), popup, reinterpret_cast<HMENU>(5121), inst, nullptr);
+    st.applyBtn = CreateWindowExW(
+        0, L"BUTTON", L"SET",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
+        pad + S(dpi, 206), rowY, contentW - S(dpi, 206), S(dpi, 26), popup, reinterpret_cast<HMENU>(5120), inst, nullptr);
+
+    SendMessageW(st.customEdit, WM_SETFONT, reinterpret_cast<WPARAM>(st.fontMono), TRUE);
+    SendMessageW(st.applyBtn, WM_SETFONT, reinterpret_cast<WPARAM>(st.fontMono), TRUE);
+
+    ShowWindow(popup, SW_SHOW);
+    SetForegroundWindow(popup);
+
+    MSG msg{};
+    while (!st.done && IsWindow(popup) && GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) {
+            closePopup(popup, &st);
+            break;
+        }
+        if (msg.message == WM_KEYDOWN && msg.wParam == VK_RETURN &&
+            (msg.hwnd == st.customEdit || msg.hwnd == popup)) {
+            applyCustomInput(popup, st);
+            continue;
+        }
+        if (!IsDialogMessageW(popup, &msg)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+
+    DeleteObject(st.fontBold);
+    DeleteObject(st.fontMono);
+    DeleteObject(st.fontSmall);
+    DeleteObject(st.editBrush);
+    if (parent && IsWindow(parent)) SetForegroundWindow(parent);
+}
+
+}  // namespace aurora
