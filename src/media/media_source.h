@@ -18,6 +18,23 @@ enum class MediaSourceKind {
     CaptureDevice
 };
 
+struct StoryboardFragment {
+    std::wstring url;
+    double durationSeconds = 0.0;
+};
+
+struct StoryboardTrack {
+    int tileWidth = 0;
+    int tileHeight = 0;
+    int rows = 0;
+    int columns = 0;
+    std::vector<StoryboardFragment> fragments;
+
+    bool valid() const {
+        return tileWidth > 0 && tileHeight > 0 && rows > 0 && columns > 0 && !fragments.empty();
+    }
+};
+
 struct MediaSource {
     std::wstring location;
     std::wstring title;
@@ -31,6 +48,7 @@ struct MediaSource {
     // Extended streaming / resolved-web metadata
     std::wstring audioLocation;
     std::wstring thumbnailUrl;
+    StoryboardTrack storyboard;
     std::vector<std::wstring> httpHeaders;
     bool isAudioOnly = false;
     bool isLiveStream = false;

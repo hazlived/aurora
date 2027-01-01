@@ -1,4 +1,6 @@
 #include "dialogs.h"
+#include "liquid_glass.h"
+#include "studio_skeuo.h"
 #include "theme.h"
 #include "../utilities/string_utils.h"
 
@@ -49,7 +51,8 @@ struct SubPopupState {
     PlaybackController* ctrl{};
     AppSettings* settings{};
     std::function<void()> onAutoScan;
-    ThemeMode theme = ThemeMode::Dark;
+    ThemeMode theme = ThemeMode::NeoBrutal;
+    bool darkMode = false;
     UINT dpi = 96;
     int popW = 420;
     int popH = 440;
@@ -94,9 +97,10 @@ struct SubPopupState {
 
     HFONT fontBold{};
     HFONT fontMono{};
+    GlassRenderer glass;
 };
 
-void ensureSubBuffer(SubPopupState& st, HDC refDc, int w, int h) {
+void ensureSubBuffer(SubPopupState& st, HDC refDc, int w, int h, bool dib32 = false) {
     if (w <= 0 || h <= 0) return;
     if (st.memDc && st.bufW == w && st.bufH == h) return;
     if (st.memDc) {
@@ -105,7 +109,19 @@ void ensureSubBuffer(SubPopupState& st, HDC refDc, int w, int h) {
         DeleteDC(st.memDc);
     }
     st.memDc = CreateCompatibleDC(refDc);
-    st.memBmp = CreateCompatibleBitmap(refDc, w, h);
+    if (dib32) {
+        BITMAPINFO bi{};
+        bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bi.bmiHeader.biWidth = w;
+        bi.bmiHeader.biHeight = -h;
+        bi.bmiHeader.biPlanes = 1;
+        bi.bmiHeader.biBitCount = 32;
+        bi.bmiHeader.biCompression = BI_RGB;
+        void* bits = nullptr;
+        st.memBmp = CreateDIBSection(refDc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    } else {
+        st.memBmp = CreateCompatibleBitmap(refDc, w, h);
+    }
     st.oldBmp = SelectObject(st.memDc, st.memBmp);
     st.bufW = w;
     st.bufH = h;
@@ -133,7 +149,8 @@ void refreshSubTracks(SubPopupState& st) {
 
 void rebuildChipsAndLayout(SubPopupState& st) {
     const UINT dpi = st.dpi;
-    const int shadow = S(dpi, 6);
+    const ThemePalette& pal = getThemePalette(st.theme, st.darkMode);
+    const int shadow = (st.theme != ThemeMode::NeoBrutal) ? 0 : S(dpi, pal.shadowSize);
     const int pad = S(dpi, 10);
     st.popW = S(dpi, 424) + shadow;
     const int contentW = st.popW - shadow - pad * 2;
@@ -331,6 +348,12 @@ LRESULT CALLBACK subPopupProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         closeSubPopup(hwnd, st);
         return 0;
     }
+    if (msg == WM_SETCURSOR && LOWORD(lParam) == HTCLIENT) {
+        const bool interactive = (st->hoveredTrack >= 0 || st->hoveredBtn >= 0);
+        SetCursor(getThemeCursor(st->theme, st->darkMode, st->dpi,
+                                 interactive ? ThemeCursorKind::Hand : ThemeCursorKind::Arrow));
+        return TRUE;
+    }
     if (msg == WM_ERASEBKGND) return 1;
     if (msg == WM_MOUSEMOVE) {
         POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
@@ -450,18 +473,189 @@ LRESULT CALLBACK subPopupProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         HDC dc = BeginPaint(hwnd, &ps);
         RECT cr{};
         GetClientRect(hwnd, &cr);
-        ensureSubBuffer(*st, dc, cr.right, cr.bottom);
+        const bool isGlass = (st->theme == ThemeMode::LiquidGlass);
+        ensureSubBuffer(*st, dc, cr.right, cr.bottom, isGlass);
         HDC mem = st->memDc;
 
-        const ThemePalette& pal = getThemePalette(st->theme);
+        if (isGlass) {
+            const UINT dpi = st->dpi;
+            const float sc = static_cast<float>(dpi) / 96.0f;
+            if (st->glass.beginDraw(mem, cr, sc)) {
+                st->glass.clearTransparent();
+                st->glass.drawGlassPanel(cr, GlassTier::Secondary, st->darkMode, 14.0f * sc, 0.0f, false, false, nullptr, false);
+
+                const D2D1_COLOR_F txtMain = st->darkMode ? D2D1::ColorF(0.96f, 0.97f, 0.99f, 0.95f)
+                                                          : D2D1::ColorF(0.08f, 0.10f, 0.14f, 0.94f);
+                const D2D1_COLOR_F txtMuted = st->darkMode ? D2D1::ColorF(0.64f, 0.68f, 0.76f, 0.85f)
+                                                           : D2D1::ColorF(0.36f, 0.41f, 0.50f, 0.86f);
+                const int pad = S(dpi, 10);
+                RECT hdr{pad, pad, st->resetBtn.left - S(dpi, 6), pad + S(dpi, 24)};
+                st->glass.drawText(hdr, L"Subtitles & Styling", GlassTextRole::Title, txtMain, DWRITE_TEXT_ALIGNMENT_LEADING);
+                st->glass.drawGlassButton(st->resetBtn, L"Reset", GlassIcon::None, st->darkMode, 6.0f * sc,
+                                          st->hoveredBtn == 3 ? 1.0f : 0.0f, false, false, sc, false, false, true);
+                st->glass.drawGlassButton(st->closeBtn, nullptr, GlassIcon::Close, st->darkMode, 6.0f * sc,
+                                          st->hoveredBtn == 4 ? 1.0f : 0.0f, false, false, sc, false, st->hoveredBtn == 4, false);
+
+                bool anySubSelected = false;
+                for (const auto& t : st->subTracks) if (t.selected) anySubSelected = true;
+                for (size_t i = 0; i < st->trackRects.size(); ++i) {
+                    std::wstring label;
+                    bool selected = false;
+                    if (i == 0) {
+                        label = L"Off (Disable Subtitles)";
+                        selected = !anySubSelected;
+                    } else if (st->subTracks.empty()) {
+                        label = L"No Subtitle Tracks Detected";
+                    } else {
+                        const auto& t = st->subTracks[i - 1];
+                        selected = t.selected;
+                        label = L"#" + std::to_wstring(t.id) + L" ";
+                        if (!t.language.empty()) label += L"[" + toUpper(t.language) + L"] ";
+                        label += t.title.empty() ? (t.external ? L"External Subtitle" : L"Subtitle Track") : t.title;
+                    }
+                    const bool hov = (st->hoveredTrack == static_cast<int>(i));
+                    st->glass.drawGlassButton(st->trackRects[i], label.c_str(), GlassIcon::None, st->darkMode,
+                                              7.0f * sc, hov ? 1.0f : 0.0f, selected, selected, sc, selected, false, true);
+                }
+
+                st->glass.drawGlassButton(st->addFileBtn, L"Add Sub File", GlassIcon::PlusFile, st->darkMode, 7.0f * sc,
+                                          st->hoveredBtn == 1 ? 1.0f : 0.0f, false, false, sc, true, false, true);
+                st->glass.drawGlassButton(st->scanBtn, L"Auto-Scan", GlassIcon::ScanFolder, st->darkMode, 7.0f * sc,
+                                          st->hoveredBtn == 2 ? 1.0f : 0.0f, false, false, sc, false, false, true);
+
+                wchar_t delayLbl[32]{};
+                std::swprintf(delayLbl, std::size(delayLbl), L"Delay %+.1fs", st->settings->subtitleDelaySeconds);
+                st->glass.drawText(st->delayHdr, delayLbl, GlassTextRole::Caption, txtMuted);
+                st->glass.drawText(st->sizeHdr, (L"Size " + std::to_wstring(st->settings->subtitleStyle.fontSize) + L"pt").c_str(), GlassTextRole::Caption, txtMuted);
+                st->glass.drawText(st->colorHdr, L"Color", GlassTextRole::Caption, txtMuted);
+                wchar_t bLbl[32]{};
+                std::swprintf(bLbl, std::size(bLbl), L"Border %.1f", st->settings->subtitleStyle.borderSize);
+                st->glass.drawText(st->borderHdr, bLbl, GlassTextRole::Caption, txtMuted);
+                st->glass.drawText(st->posHdr, (L"Position " + std::to_wstring(st->settings->subtitleStyle.positionY) + L"%").c_str(), GlassTextRole::Caption, txtMuted);
+                st->glass.drawText(st->fontHdr, L"Font", GlassTextRole::Caption, txtMuted);
+                st->glass.drawText(st->codepageHdr, L"Encoding", GlassTextRole::Caption, txtMuted);
+
+                int chipIdx = 0;
+                for (const SubChip* c : allChips(*st)) {
+                    const bool hov = (st->hoveredBtn == 100 + chipIdx);
+                    if (c->hasCustomFill) {
+                        const D2D1_COLOR_F swatch = D2D1::ColorF(
+                            GetRValue(c->customFill) / 255.0f,
+                            GetGValue(c->customFill) / 255.0f,
+                            GetBValue(c->customFill) / 255.0f,
+                            0.85f);
+                        st->glass.drawGlassPanel(c->rc, GlassTier::Interactive, st->darkMode, 6.0f * sc, hov ? 1.0f : 0.0f, c->active, c->active, &swatch, c->active);
+                        st->glass.drawText(c->rc, c->label.c_str(), GlassTextRole::SmallMono, D2D1::ColorF(0.06f, 0.08f, 0.12f, 0.96f), DWRITE_TEXT_ALIGNMENT_CENTER);
+                    } else {
+                        st->glass.drawGlassButton(c->rc, c->label.c_str(), GlassIcon::None, st->darkMode, 6.0f * sc,
+                                                  hov ? 1.0f : 0.0f, c->active, c->active, sc, false, false, true);
+                    }
+                    ++chipIdx;
+                }
+                st->glass.endDraw();
+            }
+            BitBlt(dc, 0, 0, cr.right, cr.bottom, mem, 0, 0, SRCCOPY);
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+
+        if (st->theme == ThemeMode::Skeuomorphic || st->theme == ThemeMode::Studio) {
+            const UINT dpi = st->dpi;
+            const float sc = static_cast<float>(dpi) / 96.0f;
+            const auto& tok = getStudioSkeuoTokens(st->theme, st->darkMode);
+            if (st->glass.beginDraw(mem, cr, sc)) {
+                drawStudioSkeuoBackdrop(st->glass, cr, st->theme, st->darkMode);
+                drawStudioSkeuoPanel(st->glass, cr, st->theme, st->darkMode, false, tok.cornerRadiusPanel * sc);
+
+                const int pad = S(dpi, 10);
+                RECT hdr{pad, pad, st->resetBtn.left - S(dpi, 6), pad + S(dpi, 24)};
+                st->glass.drawText(hdr, L"Subtitles & Styling", GlassTextRole::Title, tok.textPrimary, DWRITE_TEXT_ALIGNMENT_LEADING);
+                drawStudioSkeuoButton(st->glass, st->resetBtn, L"Reset", GlassIcon::None, st->theme, st->darkMode,
+                                      st->hoveredBtn == 3 ? 1.0f : 0.0f, false, false, sc);
+                drawStudioSkeuoButton(st->glass, st->closeBtn, nullptr, GlassIcon::Close, st->theme, st->darkMode,
+                                      st->hoveredBtn == 4 ? 1.0f : 0.0f, false, false, sc, false, st->hoveredBtn == 4, true);
+
+                bool anySubSelected = false;
+                for (const auto& t : st->subTracks) if (t.selected) anySubSelected = true;
+                for (size_t i = 0; i < st->trackRects.size(); ++i) {
+                    std::wstring label;
+                    bool selected = false;
+                    if (i == 0) {
+                        label = L"Off (Disable Subtitles)";
+                        selected = !anySubSelected;
+                    } else if (st->subTracks.empty()) {
+                        label = L"No Subtitle Tracks Detected";
+                    } else {
+                        const auto& t = st->subTracks[i - 1];
+                        selected = t.selected;
+                        label = L"#" + std::to_wstring(t.id) + L" ";
+                        if (!t.language.empty()) label += L"[" + toUpper(t.language) + L"] ";
+                        label += t.title.empty() ? (t.external ? L"External Subtitle" : L"Subtitle Track") : t.title;
+                    }
+                    const bool hov = (st->hoveredTrack == static_cast<int>(i));
+                    drawStudioSkeuoButton(st->glass, st->trackRects[i], label.c_str(), GlassIcon::None, st->theme, st->darkMode,
+                                          hov ? 1.0f : 0.0f, selected, selected, sc, selected);
+                }
+
+                drawStudioSkeuoButton(st->glass, st->addFileBtn, L"Add Sub File", GlassIcon::PlusFile, st->theme, st->darkMode,
+                                      st->hoveredBtn == 1 ? 1.0f : 0.0f, false, false, sc, true);
+                drawStudioSkeuoButton(st->glass, st->scanBtn, L"Auto-Scan", GlassIcon::ScanFolder, st->theme, st->darkMode,
+                                      st->hoveredBtn == 2 ? 1.0f : 0.0f, false, false, sc);
+
+                wchar_t delayLbl[32]{};
+                std::swprintf(delayLbl, std::size(delayLbl), L"Delay %+.1fs", st->settings->subtitleDelaySeconds);
+                st->glass.drawText(st->delayHdr, delayLbl, GlassTextRole::Caption, tok.textSecondary);
+                st->glass.drawText(st->sizeHdr, (L"Size " + std::to_wstring(st->settings->subtitleStyle.fontSize) + L"pt").c_str(), GlassTextRole::Caption, tok.textSecondary);
+                st->glass.drawText(st->colorHdr, L"Color", GlassTextRole::Caption, tok.textSecondary);
+                wchar_t bLbl[32]{};
+                std::swprintf(bLbl, std::size(bLbl), L"Border %.1f", st->settings->subtitleStyle.borderSize);
+                st->glass.drawText(st->borderHdr, bLbl, GlassTextRole::Caption, tok.textSecondary);
+                st->glass.drawText(st->posHdr, (L"Position " + std::to_wstring(st->settings->subtitleStyle.positionY) + L"%").c_str(), GlassTextRole::Caption, tok.textSecondary);
+                st->glass.drawText(st->fontHdr, L"Font", GlassTextRole::Caption, tok.textSecondary);
+                st->glass.drawText(st->codepageHdr, L"Encoding", GlassTextRole::Caption, tok.textSecondary);
+
+                int chipIdx = 0;
+                for (const SubChip* c : allChips(*st)) {
+                    const bool hov = (st->hoveredBtn == 100 + chipIdx);
+                    if (c->hasCustomFill) {
+                        const D2D1_COLOR_F swatch = D2D1::ColorF(
+                            GetRValue(c->customFill) / 255.0f,
+                            GetGValue(c->customFill) / 255.0f,
+                            GetBValue(c->customFill) / 255.0f, 1.0f);
+                        ID2D1SolidColorBrush* br = nullptr;
+                        if (st->glass.rt() && SUCCEEDED(st->glass.rt()->CreateSolidColorBrush(swatch, &br))) {
+                            const float rPx = 4.0f * sc;
+                            const D2D1_RECT_F rf{static_cast<float>(c->rc.left), static_cast<float>(c->rc.top),
+                                                 static_cast<float>(c->rc.right), static_cast<float>(c->rc.bottom)};
+                            st->glass.rt()->FillRoundedRectangle(D2D1::RoundedRect(rf, rPx, rPx), br);
+                            br->SetColor(c->active ? tok.accent : tok.border);
+                            st->glass.rt()->DrawRoundedRectangle(D2D1::RoundedRect(rf, rPx, rPx), br, c->active ? 2.0f : 1.0f);
+                            br->Release();
+                        }
+                        st->glass.drawText(c->rc, c->label.c_str(), GlassTextRole::SmallMono, D2D1::ColorF(0.06f, 0.08f, 0.12f, 0.96f), DWRITE_TEXT_ALIGNMENT_CENTER);
+                    } else {
+                        drawStudioSkeuoButton(st->glass, c->rc, c->label.c_str(), GlassIcon::None, st->theme, st->darkMode,
+                                              hov ? 1.0f : 0.0f, c->active, c->active, sc);
+                    }
+                    ++chipIdx;
+                }
+                st->glass.endDraw();
+            }
+            BitBlt(dc, 0, 0, cr.right, cr.bottom, mem, 0, 0, SRCCOPY);
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+
+        ScopedRenderTheme themeGuard(st->theme, st->darkMode);
+        const ThemePalette& pal = getThemePalette(st->theme, st->darkMode);
         const UINT dpi = st->dpi;
-        const int shadow = S(dpi, 6);
-        const int border = S(dpi, 3);
+        const int shadow = S(dpi, pal.shadowSize);
+        const int border = S(dpi, pal.borderWidth);
         const int pad = S(dpi, 10);
 
-        fillSolidRect(mem, cr, pal.background);
+        drawThemeCanvas(mem, cr, pal);
         RECT box{0, 0, cr.right - shadow, cr.bottom - shadow};
-        drawBrutalBox(mem, box, pal.sidebar, pal.border, border, pal.shadow, shadow);
+        drawTranslucentPane(mem, box, pal.sidebar, st->darkMode ? 205 : 210, pal.border, border, pal.shadow, shadow);
 
         SetBkMode(mem, TRANSPARENT);
         HGDIOBJ oldF = SelectObject(mem, st->fontBold);
@@ -469,7 +663,7 @@ LRESULT CALLBACK subPopupProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         RECT hdr{pad, pad, st->resetBtn.left - S(dpi, 6), pad + S(dpi, 24)};
         SetTextColor(mem, pal.text);
         DrawTextW(mem, L"SUBTITLES & STYLING", -1, &hdr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-        drawBrutalButton(mem, st->resetBtn, L"RESET", st->fontMono, pal.accentDeep, RGB(0, 0, 0), pal.border, S(dpi, 2), 0, false, st->hoveredBtn == 3);
+        drawBrutalButton(mem, st->resetBtn, L"RESET", st->fontMono, pal.accentDeep, pal.activeText, pal.border, S(dpi, 2), 0, false, st->hoveredBtn == 3);
         drawBrutalButton(mem, st->closeBtn, L"X", st->fontMono, pal.danger, RGB(255, 255, 255), pal.border, S(dpi, 2), 0, false, st->hoveredBtn == 4);
 
         // Track rows
@@ -493,12 +687,12 @@ LRESULT CALLBACK subPopupProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             }
             const bool hov = (st->hoveredTrack == static_cast<int>(i));
             const COLORREF fill = selected ? pal.lime : (hov ? pal.accentDeep : pal.panel);
-            const COLORREF txtCol = (selected || hov) ? RGB(0, 0, 0) : pal.text;
+            const COLORREF txtCol = (selected || hov) ? pal.activeText : pal.text;
             drawBrutalButton(mem, st->trackRects[i], label.c_str(), st->fontMono, fill, txtCol, pal.border, S(dpi, 2), 0, selected, hov);
         }
 
         drawBrutalButton(mem, st->addFileBtn, L"+ ADD SUB FILE", st->fontMono, pal.accent, RGB(255, 255, 255), pal.border, S(dpi, 2), 0, false, st->hoveredBtn == 1);
-        drawBrutalButton(mem, st->scanBtn, L"AUTO-SCAN", st->fontMono, pal.accentDeep, RGB(0, 0, 0), pal.border, S(dpi, 2), 0, false, st->hoveredBtn == 2);
+        drawBrutalButton(mem, st->scanBtn, L"AUTO-SCAN", st->fontMono, pal.accentDeep, pal.activeText, pal.border, S(dpi, 2), 0, false, st->hoveredBtn == 2);
 
         auto drawRowLabel = [&](const RECT& r, const std::wstring& txt) {
             SelectObject(mem, st->fontMono);
@@ -523,7 +717,7 @@ LRESULT CALLBACK subPopupProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         for (const SubChip* c : allChips(*st)) {
             const bool hov = (st->hoveredBtn == 100 + chipIdx);
             COLORREF fill = c->hasCustomFill ? c->customFill : (c->active ? pal.lime : (hov ? pal.accentDeep : pal.panel));
-            const COLORREF txtCol = (c->hasCustomFill || c->active || hov) ? RGB(0, 0, 0) : pal.text;
+            const COLORREF txtCol = c->hasCustomFill ? RGB(0, 0, 0) : ((c->active || hov) ? pal.activeText : pal.text);
             const int bdr = (c->hasCustomFill && c->active) ? S(dpi, 3) : S(dpi, 2);
             drawBrutalButton(mem, c->rc, c->label.c_str(), st->fontMono, fill, txtCol, pal.border, bdr, 0, c->active, hov);
             ++chipIdx;
@@ -548,6 +742,7 @@ bool showSubtitleSettingsDialog(HWND parent, PlaybackController& controller, App
     st.ctrl = &controller;
     st.settings = &settings;
     st.theme = settings.theme;
+    st.darkMode = settings.darkMode;
     st.onAutoScan = std::move(onAutoScan);
     st.dpi = parent ? GetDpiForWindow(parent) : 96;
     if (st.dpi == 0) st.dpi = 96;
@@ -577,8 +772,9 @@ bool showSubtitleSettingsDialog(HWND parent, PlaybackController& controller, App
 
     st.targetX = x;
     st.targetY = y;
+    const bool isGlass = (settings.theme == ThemeMode::LiquidGlass);
     HWND popup = CreateWindowExW(
-        WS_EX_TOPMOST | WS_EX_TOOLWINDOW, SubPopupClass, L"",
+        WS_EX_TOPMOST | WS_EX_TOOLWINDOW | (isGlass ? WS_EX_LAYERED : 0), SubPopupClass, L"",
         WS_POPUP, x, y + S(st.dpi, 8), st.popW, st.popH, parent, nullptr, inst, nullptr);
     if (!popup) {
         DeleteObject(st.fontBold);
@@ -588,6 +784,12 @@ bool showSubtitleSettingsDialog(HWND parent, PlaybackController& controller, App
 
     SetWindowLongPtrW(popup, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&st));
     SetWindowLongPtrW(popup, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(subPopupProc));
+    if (isGlass) {
+        SetLayeredWindowAttributes(popup, 0, 255, LWA_ALPHA);
+        configureGlassPopupWindow(popup, true, settings.darkMode, true);
+    } else if (settings.theme == ThemeMode::Skeuomorphic || settings.theme == ThemeMode::Studio) {
+        configureGlassDialogWindow(popup, true, settings.darkMode);
+    }
     ShowWindow(popup, SW_SHOW);
     SetForegroundWindow(popup);
     SetTimer(popup, 99, 16, nullptr);

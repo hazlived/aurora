@@ -12,7 +12,9 @@ extern "C" {
 #include <libswscale/swscale.h>
 }
 
+#include <shlwapi.h>
 #include <wincodec.h>
+#include <winhttp.h>
 #include <wrl/client.h>
 #include <algorithm>
 #include <cmath>
@@ -233,7 +235,14 @@ Result<VideoFrameBgra> MediaProber::extractFrame(const std::wstring& filePath, d
     }
 
     FormatContextGuard fmt;
-    if (avformat_open_input(&fmt.ctx, utf8.c_str(), nullptr, nullptr) < 0 || !fmt.ctx) {
+    AVDictionary* openOpts = nullptr;
+    if (utf8.rfind("http://", 0) == 0 || utf8.rfind("https://", 0) == 0) {
+        av_dict_set(&openOpts, "rw_timeout", "4000000", 0);
+        av_dict_set(&openOpts, "user_agent", "Mozilla/5.0", 0);
+    }
+    const int openRc = avformat_open_input(&fmt.ctx, utf8.c_str(), nullptr, &openOpts);
+    av_dict_free(&openOpts);
+    if (openRc < 0 || !fmt.ctx) {
         return Result<VideoFrameBgra>::failure(makeError(MediaErrorCode::InvalidSource, L"Could not open video for thumbnail extraction."));
     }
     if (avformat_find_stream_info(fmt.ctx, nullptr) < 0) {
@@ -312,6 +321,278 @@ Result<VideoFrameBgra> MediaProber::extractFrame(const std::wstring& filePath, d
     sws_scale(sws, frame.frame->data, frame.frame->linesize, 0, frame.frame->height, dstData, dstLinesize);
     sws_freeContext(sws);
     return Result<VideoFrameBgra>::success(std::move(out));
+}
+
+Result<VideoFrameBgra> MediaProber::decodeImageFromUrl(const std::wstring& imageUrl, int maxWidth, int timeoutMs) {
+    if (imageUrl.empty() || (imageUrl.rfind(L"http://", 0) != 0 && imageUrl.rfind(L"https://", 0) != 0)) {
+        return Result<VideoFrameBgra>::failure(makeError(MediaErrorCode::InvalidSource, L"Invalid HTTP image URL."));
+    }
+
+    URL_COMPONENTSW uc{sizeof(uc)};
+    wchar_t hostBuf[512]{};
+    wchar_t pathBuf[2048]{};
+    uc.lpszHostName = hostBuf;
+    uc.dwHostNameLength = static_cast<DWORD>(std::size(hostBuf));
+    uc.lpszUrlPath = pathBuf;
+    uc.dwUrlPathLength = static_cast<DWORD>(std::size(pathBuf));
+    if (!WinHttpCrackUrl(imageUrl.c_str(), 0, 0, &uc)) {
+        return Result<VideoFrameBgra>::failure(makeError(MediaErrorCode::InvalidSource, L"Could not parse image URL."));
+    }
+
+    HINTERNET session = WinHttpOpen(L"AuroraPlayer/0.2", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                                    WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!session) {
+        return Result<VideoFrameBgra>::failure(makeError(MediaErrorCode::NetworkUnavailable, L"WinHTTP session unavailable."));
+    }
+    const int to = std::clamp(timeoutMs, 1000, 15000);
+    WinHttpSetTimeouts(session, to, to, to, to);
+
+    std::vector<std::uint8_t> rawBytes;
+    bool httpOk = false;
+    HINTERNET conn = WinHttpConnect(session, hostBuf, uc.nPort, 0);
+    if (conn) {
+        const DWORD flags = (uc.nScheme == INTERNET_SCHEME_HTTPS) ? WINHTTP_FLAG_SECURE : 0;
+        HINTERNET req = WinHttpOpenRequest(conn, L"GET", pathBuf[0] ? pathBuf : L"/", nullptr,
+                                           WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
+        if (req) {
+            if (WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+                WinHttpReceiveResponse(req, nullptr)) {
+                DWORD status = 0;
+                DWORD statusLen = sizeof(status);
+                WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                                    WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusLen, WINHTTP_NO_HEADER_INDEX);
+                if (status >= 200 && status < 400) {
+                    DWORD avail = 0;
+                    while (WinHttpQueryDataAvailable(req, &avail) && avail > 0) {
+                        const size_t prev = rawBytes.size();
+                        if (prev > 16ULL * 1024 * 1024) break;
+                        rawBytes.resize(prev + avail);
+                        DWORD read = 0;
+                        if (!WinHttpReadData(req, rawBytes.data() + prev, avail, &read)) break;
+                        rawBytes.resize(prev + read);
+                    }
+                    httpOk = !rawBytes.empty();
+                }
+            }
+            WinHttpCloseHandle(req);
+        }
+        WinHttpCloseHandle(conn);
+    }
+    WinHttpCloseHandle(session);
+
+    if (!httpOk) {
+        return Result<VideoFrameBgra>::failure(makeError(MediaErrorCode::NetworkUnavailable, L"Failed to download thumbnail image."));
+    }
+
+    const HRESULT coHr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    const bool didInitCom = (coHr == S_OK || coHr == S_FALSE);
+
+    Result<VideoFrameBgra> decoded = Result<VideoFrameBgra>::failure(makeError(MediaErrorCode::DecoderFailure, L"WIC image decoding failed."));
+    {
+        Microsoft::WRL::ComPtr<IWICImagingFactory> factory;
+        HRESULT hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory));
+        Microsoft::WRL::ComPtr<IStream> memStream;
+        if (SUCCEEDED(hr)) {
+            memStream.Attach(SHCreateMemStream(rawBytes.data(), static_cast<UINT>(rawBytes.size())));
+            if (!memStream) hr = E_OUTOFMEMORY;
+        }
+        Microsoft::WRL::ComPtr<IWICBitmapDecoder> decoder;
+        if (SUCCEEDED(hr)) {
+            hr = factory->CreateDecoderFromStream(memStream.Get(), nullptr, WICDecodeMetadataCacheOnDemand, &decoder);
+        }
+        Microsoft::WRL::ComPtr<IWICBitmapFrameDecode> wicFrame;
+        if (SUCCEEDED(hr)) {
+            hr = decoder->GetFrame(0, &wicFrame);
+        }
+        UINT imgW = 0, imgH = 0;
+        if (SUCCEEDED(hr)) {
+            hr = wicFrame->GetSize(&imgW, &imgH);
+        }
+        if (SUCCEEDED(hr) && imgW > 0 && imgH > 0) {
+            UINT dstW = imgW;
+            UINT dstH = imgH;
+            if (maxWidth > 0 && static_cast<int>(dstW) > maxWidth) {
+                dstH = (std::max)(1U, (imgH * static_cast<UINT>(maxWidth)) / imgW);
+                dstW = static_cast<UINT>(maxWidth);
+            }
+            Microsoft::WRL::ComPtr<IWICBitmapSource> srcBmp = wicFrame;
+            if (dstW != imgW || dstH != imgH) {
+                Microsoft::WRL::ComPtr<IWICBitmapScaler> scaler;
+                if (SUCCEEDED(factory->CreateBitmapScaler(&scaler)) &&
+                    SUCCEEDED(scaler->Initialize(wicFrame.Get(), dstW, dstH, WICBitmapInterpolationModeFant))) {
+                    srcBmp = scaler;
+                } else {
+                    dstW = imgW;
+                    dstH = imgH;
+                }
+            }
+            Microsoft::WRL::ComPtr<IWICFormatConverter> converter;
+            if (SUCCEEDED(factory->CreateFormatConverter(&converter)) &&
+                SUCCEEDED(converter->Initialize(srcBmp.Get(), GUID_WICPixelFormat32bppBGRA,
+                                                WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))) {
+                VideoFrameBgra out;
+                out.width = static_cast<int>(dstW);
+                out.height = static_cast<int>(dstH);
+                out.pixels.resize(static_cast<size_t>(dstW) * static_cast<size_t>(dstH) * 4ULL);
+                if (SUCCEEDED(converter->CopyPixels(nullptr, dstW * 4, static_cast<UINT>(out.pixels.size()), out.pixels.data()))) {
+                    decoded = Result<VideoFrameBgra>::success(std::move(out));
+                }
+            }
+        }
+    }
+
+    if (didInitCom) CoUninitialize();
+    if (decoded.succeeded()) return decoded;
+
+    // Fallback: decode in-memory bytes via FFmpeg AVIOContext (handles WebP/AVIF when WIC WebP codec is missing)
+    struct MemBio {
+        const uint8_t* data;
+        size_t size;
+        size_t pos;
+    };
+    auto readCb = [](void* opaque, uint8_t* buf, int bufSize) -> int {
+        auto* m = static_cast<MemBio*>(opaque);
+        if (!m || m->pos >= m->size) return AVERROR_EOF;
+        const size_t avail = m->size - m->pos;
+        const size_t take = (std::min)(avail, static_cast<size_t>(bufSize));
+        memcpy(buf, m->data + m->pos, take);
+        m->pos += take;
+        return static_cast<int>(take);
+    };
+    auto seekCb = [](void* opaque, int64_t offset, int whence) -> int64_t {
+        auto* m = static_cast<MemBio*>(opaque);
+        if (!m) return -1;
+        if (whence == AVSEEK_SIZE) return static_cast<int64_t>(m->size);
+        int64_t next = 0;
+        if (whence == SEEK_SET) next = offset;
+        else if (whence == SEEK_CUR) next = static_cast<int64_t>(m->pos) + offset;
+        else if (whence == SEEK_END) next = static_cast<int64_t>(m->size) + offset;
+        else return -1;
+        if (next < 0 || static_cast<size_t>(next) > m->size) return -1;
+        m->pos = static_cast<size_t>(next);
+        return next;
+    };
+
+    MemBio bio{rawBytes.data(), rawBytes.size(), 0};
+    constexpr int kBioBuf = 8192;
+    auto* bioBuf = static_cast<uint8_t*>(av_malloc(kBioBuf));
+    if (!bioBuf) return decoded;
+    AVIOContext* avio = avio_alloc_context(bioBuf, kBioBuf, 0, &bio, readCb, nullptr, seekCb);
+    if (!avio) {
+        av_free(bioBuf);
+        return decoded;
+    }
+
+    {
+        FormatContextGuard fmt;
+        fmt.ctx = avformat_alloc_context();
+        if (!fmt.ctx) {
+            av_freep(&avio->buffer);
+            avio_context_free(&avio);
+            return decoded;
+        }
+        fmt.ctx->pb = avio;
+        fmt.ctx->flags |= AVFMT_FLAG_CUSTOM_IO;
+
+        if (avformat_open_input(&fmt.ctx, "", nullptr, nullptr) >= 0 && fmt.ctx &&
+            avformat_find_stream_info(fmt.ctx, nullptr) >= 0) {
+            const AVCodec* decCodec = nullptr;
+            const int vIdx = av_find_best_stream(fmt.ctx, AVMEDIA_TYPE_VIDEO, -1, -1, &decCodec, 0);
+            if (vIdx >= 0 && decCodec) {
+                CodecContextGuard dec;
+                dec.ctx = avcodec_alloc_context3(decCodec);
+                if (dec.ctx && avcodec_parameters_to_context(dec.ctx, fmt.ctx->streams[vIdx]->codecpar) >= 0 &&
+                    avcodec_open2(dec.ctx, decCodec, nullptr) >= 0) {
+                    PacketGuard pkt;
+                    FrameGuard frm;
+                    bool got = false;
+                    while (!got && av_read_frame(fmt.ctx, pkt.pkt) >= 0) {
+                        if (pkt.pkt->stream_index == vIdx && avcodec_send_packet(dec.ctx, pkt.pkt) >= 0 &&
+                            avcodec_receive_frame(dec.ctx, frm.frame) >= 0) {
+                            got = true;
+                        }
+                        av_packet_unref(pkt.pkt);
+                    }
+                    if (!got) {
+                        avcodec_send_packet(dec.ctx, nullptr);
+                        if (avcodec_receive_frame(dec.ctx, frm.frame) >= 0) got = true;
+                    }
+                    if (got && frm.frame->width > 0 && frm.frame->height > 0) {
+                        int outW = frm.frame->width;
+                        int outH = frm.frame->height;
+                        if (maxWidth > 0 && outW > maxWidth) {
+                            outH = (std::max)(1, (outH * maxWidth) / outW);
+                            outW = maxWidth;
+                        }
+                        SwsContext* sws = sws_getContext(
+                            frm.frame->width, frm.frame->height, static_cast<AVPixelFormat>(frm.frame->format),
+                            outW, outH, AV_PIX_FMT_BGRA, SWS_BILINEAR, nullptr, nullptr, nullptr);
+                        if (sws) {
+                            VideoFrameBgra out;
+                            out.width = outW;
+                            out.height = outH;
+                            out.pixels.resize(static_cast<size_t>(outW) * static_cast<size_t>(outH) * 4ULL);
+                            uint8_t* dstData[4] = {out.pixels.data(), nullptr, nullptr, nullptr};
+                            int dstLs[4] = {outW * 4, 0, 0, 0};
+                            sws_scale(sws, frm.frame->data, frm.frame->linesize, 0, frm.frame->height, dstData, dstLs);
+                            sws_freeContext(sws);
+                            decoded = Result<VideoFrameBgra>::success(std::move(out));
+                        }
+                    }
+                }
+            }
+        }
+        if (fmt.ctx) fmt.ctx->pb = nullptr;
+    }
+    av_freep(&avio->buffer);
+    avio_context_free(&avio);
+    return decoded;
+}
+
+VideoFrameBgra MediaProber::cropAndScaleBgra(const VideoFrameBgra& src, int sx, int sy, int sw, int sh, int maxWidth) {
+    if (src.width <= 0 || src.height <= 0 || src.pixels.empty() || sw <= 0 || sh <= 0) return {};
+    const int cx = std::clamp(sx, 0, src.width - 1);
+    const int cy = std::clamp(sy, 0, src.height - 1);
+    const int cw = std::clamp(sw, 1, src.width - cx);
+    const int ch = std::clamp(sh, 1, src.height - cy);
+
+    int dw = cw;
+    int dh = ch;
+    if (maxWidth > 0 && dw > maxWidth) {
+        dh = (std::max)(1, (dh * maxWidth) / dw);
+        dw = maxWidth;
+    }
+
+    VideoFrameBgra out;
+    out.width = dw;
+    out.height = dh;
+    out.pixels.resize(static_cast<size_t>(dw) * static_cast<size_t>(dh) * 4ULL);
+
+    for (int y = 0; y < dh; ++y) {
+        const double fy = (dh > 1) ? (static_cast<double>(y) * (ch - 1)) / (dh - 1) : 0.0;
+        const int y0 = cy + static_cast<int>(fy);
+        const int y1 = (std::min)(cy + ch - 1, y0 + 1);
+        const double wy = fy - static_cast<int>(fy);
+        for (int x = 0; x < dw; ++x) {
+            const double fx = (dw > 1) ? (static_cast<double>(x) * (cw - 1)) / (dw - 1) : 0.0;
+            const int x0 = cx + static_cast<int>(fx);
+            const int x1 = (std::min)(cx + cw - 1, x0 + 1);
+            const double wx = fx - static_cast<int>(fx);
+
+            const size_t i00 = (static_cast<size_t>(y0) * src.width + x0) * 4ULL;
+            const size_t i10 = (static_cast<size_t>(y0) * src.width + x1) * 4ULL;
+            const size_t i01 = (static_cast<size_t>(y1) * src.width + x0) * 4ULL;
+            const size_t i11 = (static_cast<size_t>(y1) * src.width + x1) * 4ULL;
+            const size_t di = (static_cast<size_t>(y) * dw + x) * 4ULL;
+
+            for (int c = 0; c < 4; ++c) {
+                const double top = src.pixels[i00 + c] * (1.0 - wx) + src.pixels[i10 + c] * wx;
+                const double bot = src.pixels[i01 + c] * (1.0 - wx) + src.pixels[i11 + c] * wx;
+                out.pixels[di + c] = static_cast<std::uint8_t>(std::clamp(std::lround(top * (1.0 - wy) + bot * wy), 0L, 255L));
+            }
+        }
+    }
+    return out;
 }
 
 Result<VideoFrameBgra> MediaProber::extractAlbumArt(const std::wstring& filePath, int targetSize) {

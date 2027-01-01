@@ -1,4 +1,5 @@
 #include "dialogs.h"
+#include "liquid_glass.h"
 #include "../plugins/plugin_manager.h"
 #include "../plugins/profile_manager.h"
 #include "../utilities/logger.h"
@@ -303,7 +304,7 @@ LRESULT CALLBACK propProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
 }  // namespace
 
-int showCommandPaletteDialog(HWND parent, const std::vector<PaletteAction>& actions) {
+int showCommandPaletteDialog(HWND parent, const std::vector<PaletteAction>& actions, ThemeMode theme, bool darkMode) {
     HINSTANCE inst = GetModuleHandleW(nullptr);
     ensureCustClass(inst);
     const UINT dpi = parent ? GetDpiForWindow(parent) : 96;
@@ -328,6 +329,7 @@ int showCommandPaletteDialog(HWND parent, const std::vector<PaletteAction>& acti
     refreshPalette(st);
     HFONT font = createCustFont(dpi);
     applyFont(dlg, font);
+    applyGlassDialogTheme(dlg, theme, darkMode);
     SetFocus(st.filterEdit);
     runCustModal(parent, dlg, st.done);
     DeleteObject(font);
@@ -368,12 +370,13 @@ bool showProfilesAndPluginsDialog(HWND parent, PlaybackController& controller, A
     refreshProfPlug(st);
     HFONT font = createCustFont(dpi);
     applyFont(dlg, font);
+    applyGlassDialogTheme(dlg, settings.theme, settings.darkMode);
     runCustModal(parent, dlg, st.done);
     DeleteObject(font);
     return st.changed;
 }
 
-void showPropertyInspectorDialog(HWND parent, PlaybackController& controller) {
+void showPropertyInspectorDialog(HWND parent, PlaybackController& controller, ThemeMode theme, bool darkMode) {
     HINSTANCE inst = GetModuleHandleW(nullptr);
     ensureCustClass(inst);
     const UINT dpi = parent ? GetDpiForWindow(parent) : 96;
@@ -402,11 +405,12 @@ void showPropertyInspectorDialog(HWND parent, PlaybackController& controller) {
 
     HFONT font = createCustFont(dpi);
     applyFont(dlg, font);
+    applyGlassDialogTheme(dlg, theme, darkMode);
     runCustModal(parent, dlg, st.done);
     DeleteObject(font);
 }
 
-void showDiagnosticsLogDialog(HWND parent, const MediaError& lastError) {
+void showDiagnosticsLogDialog(HWND parent, const MediaError& lastError, ThemeMode theme, bool darkMode) {
     std::wostringstream ss;
     ss << L"Log file: " << Logger::logFilePath().wstring() << L"\r\n";
     if (!lastError.ok()) {
@@ -416,7 +420,7 @@ void showDiagnosticsLogDialog(HWND parent, const MediaError& lastError) {
     for (const auto& entry : Logger::recentEntries()) {
         ss << entry << L"\r\n";
     }
-    showTextInspectorDialog(parent, L"Diagnostics & Logs", ss.str());
+    showTextInspectorDialog(parent, L"Diagnostics & Logs", ss.str(), theme, darkMode);
 }
 
 }  // namespace aurora

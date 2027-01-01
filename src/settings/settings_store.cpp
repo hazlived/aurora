@@ -64,7 +64,23 @@ AppSettings SettingsStore::load() const {
     s.height = std::clamp<int>(GetPrivateProfileIntW(L"Window", L"Height", s.height, p.c_str()), 480, 10000);
     s.sidebarVisible = GetPrivateProfileIntW(L"Window", L"SidebarVisible", 1, p.c_str()) != 0;
     s.sidebarWidth = std::clamp<int>(GetPrivateProfileIntW(L"Window", L"SidebarWidth", s.sidebarWidth, p.c_str()), 210, 560);
-    s.theme = GetPrivateProfileIntW(L"Window", L"Theme", 1, p.c_str()) == 0 ? ThemeMode::Dark : ThemeMode::Light;
+    const int darkRaw = GetPrivateProfileIntW(L"Window", L"DarkMode", -1, p.c_str());
+    if (darkRaw == -1) {
+        // Migrate legacy single-enum Theme values (0=BrutalDark, 1=BrutalLight, 2=Skeuo, 3=LiquidGlass, 4=MidnightStudio)
+        const int legacyTheme = GetPrivateProfileIntW(L"Window", L"Theme", 1, p.c_str());
+        switch (legacyTheme) {
+        case 0: s.theme = ThemeMode::NeoBrutal; s.darkMode = true; break;
+        case 2: s.theme = ThemeMode::Skeuomorphic; s.darkMode = false; break;
+        case 3: s.theme = ThemeMode::LiquidGlass; s.darkMode = false; break;
+        case 4: s.theme = ThemeMode::Studio; s.darkMode = true; break;
+        case 1:
+        default: s.theme = ThemeMode::NeoBrutal; s.darkMode = false; break;
+        }
+    } else {
+        const int themeRaw = std::clamp<int>(GetPrivateProfileIntW(L"Window", L"Theme", 0, p.c_str()), 0, 3);
+        s.theme = static_cast<ThemeMode>(themeRaw);
+        s.darkMode = (darkRaw != 0);
+    }
 
     s.resumeLastPlayback = GetPrivateProfileIntW(L"General", L"ResumeLastPlayback", 1, p.c_str()) != 0;
     s.singleInstance = GetPrivateProfileIntW(L"General", L"SingleInstance", 0, p.c_str()) != 0;
@@ -146,6 +162,8 @@ AppSettings SettingsStore::load() const {
     s.proxyUrl = readString(L"Network", L"Proxy", L"", p);
     s.userAgent = readString(L"Network", L"UserAgent", L"", p);
     s.ytdlpPath = readString(L"Network", L"YtDlpPath", L"", p);
+    s.ytdlpCookiesBrowser = readString(L"Network", L"CookiesBrowser", L"", p);
+    s.ytdlpCookiesFile = readString(L"Network", L"CookiesFile", L"", p);
 
     const int shortcutCount = std::clamp<int>(GetPrivateProfileIntW(L"Shortcuts", L"Count", 0, p.c_str()), 0, 100);
     for (int i = 0; i < shortcutCount; ++i) {
@@ -167,7 +185,8 @@ bool SettingsStore::save(const AppSettings& s) const {
     writeInt(L"Window", L"Height", s.height, p);
     writeInt(L"Window", L"SidebarVisible", s.sidebarVisible ? 1 : 0, p);
     writeInt(L"Window", L"SidebarWidth", s.sidebarWidth, p);
-    writeInt(L"Window", L"Theme", s.theme == ThemeMode::Light ? 1 : 0, p);
+    writeInt(L"Window", L"Theme", static_cast<int>(s.theme), p);
+    writeInt(L"Window", L"DarkMode", s.darkMode ? 1 : 0, p);
 
     writeInt(L"General", L"ResumeLastPlayback", s.resumeLastPlayback ? 1 : 0, p);
     writeInt(L"General", L"SingleInstance", s.singleInstance ? 1 : 0, p);
@@ -234,6 +253,8 @@ bool SettingsStore::save(const AppSettings& s) const {
     writeString(L"Network", L"Proxy", s.proxyUrl, p);
     writeString(L"Network", L"UserAgent", s.userAgent, p);
     writeString(L"Network", L"YtDlpPath", s.ytdlpPath, p);
+    writeString(L"Network", L"CookiesBrowser", s.ytdlpCookiesBrowser, p);
+    writeString(L"Network", L"CookiesFile", s.ytdlpCookiesFile, p);
 
     writeInt(L"Shortcuts", L"Count", static_cast<int>(s.customShortcuts.size()), p);
     for (size_t i = 0; i < s.customShortcuts.size(); ++i) {

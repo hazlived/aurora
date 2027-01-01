@@ -1,4 +1,5 @@
 #include "dialogs.h"
+#include "liquid_glass.h"
 #include "../utilities/media_tasks.h"
 #include "../utilities/string_utils.h"
 
@@ -169,7 +170,8 @@ LRESULT CALLBACK utilDlgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
 
 }  // namespace
 
-void showUtilitiesDialog(HWND parent, const std::wstring& currentSource, double expectedDurationSec) {
+void showUtilitiesDialog(HWND parent, const std::wstring& currentSource, double expectedDurationSec,
+                         ThemeMode theme, bool darkMode) {
     HINSTANCE inst = GetModuleHandleW(nullptr);
     ensureUtilClass(inst);
     const UINT dpi = parent ? GetDpiForWindow(parent) : 96;
@@ -234,6 +236,7 @@ void showUtilitiesDialog(HWND parent, const std::wstring& currentSource, double 
         return TRUE;
     }, reinterpret_cast<LPARAM>(font));
 
+    applyGlassDialogTheme(dlg, theme, darkMode);
     if (parent) EnableWindow(parent, FALSE);
     ShowWindow(dlg, SW_SHOW);
     UpdateWindow(dlg);

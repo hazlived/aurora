@@ -1,4 +1,5 @@
 #include "dialogs.h"
+#include "liquid_glass.h"
 #include "../utilities/string_utils.h"
 
 #include <commctrl.h>
@@ -394,6 +395,7 @@ bool showAudioSettingsDialog(HWND parent, PlaybackController& controller, AppSet
 
     HFONT font = createDialogFont(dpi);
     setControlFont(dlg, font);
+    applyGlassDialogTheme(dlg, settings.theme, settings.darkMode);
     runModal(parent, dlg, st.done);
     DeleteObject(font);
     return st.changed;
@@ -442,6 +444,7 @@ bool showAudioEqualizerDialog(HWND parent, PlaybackController& controller, AppSe
     syncEqLabelsAndEngine(st, false);
     HFONT font = createDialogFont(dpi);
     setControlFont(dlg, font);
+    applyGlassDialogTheme(dlg, settings.theme, settings.darkMode);
     runModal(parent, dlg, st.done);
     DeleteObject(font);
     return st.changed;

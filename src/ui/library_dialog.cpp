@@ -1,4 +1,5 @@
 #include "dialogs.h"
+#include "liquid_glass.h"
 #include "../library/database.h"
 #include "../utilities/string_utils.h"
 
@@ -104,7 +105,8 @@ LRESULT CALLBACK bookmarksDlgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
 }  // namespace
 
 void showBookmarksDialog(HWND parent, Database& db, const std::wstring& currentLocation, double currentPosSec,
-                         const std::wstring& currentTitle, std::function<void(const std::wstring&, double)> onJump) {
+                         const std::wstring& currentTitle, std::function<void(const std::wstring&, double)> onJump,
+                         ThemeMode theme, bool darkMode) {
     HINSTANCE inst = GetModuleHandleW(nullptr);
     ensureBookmarksClass(inst);
     const UINT dpi = parent ? GetDpiForWindow(parent) : 96;
@@ -145,6 +147,7 @@ void showBookmarksDialog(HWND parent, Database& db, const std::wstring& currentL
         return TRUE;
     }, reinterpret_cast<LPARAM>(font));
 
+    applyGlassDialogTheme(dlg, theme, darkMode);
     if (parent) EnableWindow(parent, FALSE);
     ShowWindow(dlg, SW_SHOW);
     UpdateWindow(dlg);

@@ -26,6 +26,7 @@ struct BrutalMenuAction {
     std::function<std::wstring()> dynamicValue;  // refreshed live after inline clicks
 };
 
-int showBrutalPopupMenu(HWND parent, POINT screenPt, const std::vector<BrutalMenuAction>& items, ThemeMode theme);
+int showBrutalPopupMenu(HWND parent, POINT screenPt, const std::vector<BrutalMenuAction>& items,
+                        ThemeMode theme, bool darkMode = false);
 
 }  // namespace aurora

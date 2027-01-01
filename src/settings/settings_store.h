@@ -9,7 +9,12 @@
 
 namespace aurora {
 
-enum class ThemeMode { Dark = 0, Light = 1 };
+enum class ThemeMode {
+    NeoBrutal = 0,
+    Skeuomorphic = 1,
+    LiquidGlass = 2,
+    Studio = 3
+};
 
 struct ShortcutBinding {
     std::wstring commandId;
@@ -22,7 +27,8 @@ struct AppSettings {
     int height = 760;
     bool sidebarVisible = true;
     int sidebarWidth = 276;
-    ThemeMode theme = ThemeMode::Light;
+    ThemeMode theme = ThemeMode::NeoBrutal;
+    bool darkMode = false;
     bool resumeLastPlayback = true;
     bool singleInstance = false;
     bool showTrayIcon = false;
@@ -60,6 +66,8 @@ struct AppSettings {
     std::wstring proxyUrl;
     std::wstring userAgent;
     std::wstring ytdlpPath;
+    std::wstring ytdlpCookiesBrowser;
+    std::wstring ytdlpCookiesFile;
     std::wstring screenshotDir;
 
     // Shortcuts

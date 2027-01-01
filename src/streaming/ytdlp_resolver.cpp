@@ -71,18 +71,26 @@ class JsonParser {
 public:
     explicit JsonParser(const std::string& src) : s_(src) {}
 
-    bool parse(JsonVal& out) {
+    bool parse(JsonVal& out, bool allowTrailingGarbage = false) {
         skipWs();
         if (!parseValue(out)) return false;
         skipWs();
-        return pos_ == s_.size();
+        return allowTrailingGarbage || (pos_ == s_.size());
     }
+
+    size_t errorPos() const { return pos_; }
 
 private:
     const std::string& s_;
     size_t pos_ = 0;
 
     void skipWs() {
+        if (pos_ == 0 && s_.size() >= 3 &&
+            static_cast<unsigned char>(s_[0]) == 0xEF &&
+            static_cast<unsigned char>(s_[1]) == 0xBB &&
+            static_cast<unsigned char>(s_[2]) == 0xBF) {
+            pos_ += 3;
+        }
         while (pos_ < s_.size()) {
             const unsigned char c = static_cast<unsigned char>(s_[pos_]);
             if (c == ' ' || c == '\t' || c == '\r' || c == '\n') ++pos_;
@@ -219,6 +227,27 @@ private:
             pos_ += 4;
             out = JsonVal{};
             out.kind = JsonVal::Kind::Null;
+            return true;
+        }
+        // Python json.dumps(..., allow_nan=True) may emit unquoted NaN / Infinity / -Infinity
+        if (s_.compare(pos_, 3, "NaN") == 0) {
+            pos_ += 3;
+            out = JsonVal{};
+            out.kind = JsonVal::Kind::Null;
+            return true;
+        }
+        if (s_.compare(pos_, 8, "Infinity") == 0) {
+            pos_ += 8;
+            out = JsonVal{};
+            out.kind = JsonVal::Kind::Number;
+            out.numVal = 0.0;
+            return true;
+        }
+        if (s_.compare(pos_, 9, "-Infinity") == 0) {
+            pos_ += 9;
+            out = JsonVal{};
+            out.kind = JsonVal::Kind::Number;
+            out.numVal = 0.0;
             return true;
         }
         if (c == '-' || (c >= '0' && c <= '9')) {
@@ -517,24 +546,94 @@ bool YtdlpResolver::isDirectMediaContentType(const std::string& contentType) {
 }
 
 Result<ResolvedStream> YtdlpResolver::parseJsonOutput(const std::string& jsonUtf8, const std::wstring& originalUrl) {
-    // Locate the JSON object inside output (handles stray newlines or whitespace cleanly).
-    std::string candidate = jsonUtf8;
-    const size_t firstBrace = candidate.find('{');
-    if (firstBrace != std::string::npos) candidate = candidate.substr(firstBrace);
-
-    JsonVal root;
-    JsonParser parser(candidate);
-    if (!parser.parse(root) || root.kind != JsonVal::Kind::Object) {
+    if (jsonUtf8.empty()) {
         return Result<ResolvedStream>::failure(makeError(
             MediaErrorCode::UnsupportedFormat,
             L"URL resolver returned invalid metadata.",
-            L"Failed to parse yt-dlp JSON output."));
+            L"yt-dlp returned empty stdout output."));
+    }
+
+    // Try candidate JSON object starts (line starts with '{' first, then any '{'), allowing trailing text/warnings.
+    JsonVal root;
+    bool parsedOk = false;
+    size_t bestErrPos = 0;
+
+    auto tryParseAt = [&](size_t startPos) -> bool {
+        if (startPos >= jsonUtf8.size()) return false;
+        const std::string slice = jsonUtf8.substr(startPos);
+        JsonVal candidateRoot;
+        JsonParser parser(slice);
+        if (parser.parse(candidateRoot, true) && candidateRoot.kind == JsonVal::Kind::Object &&
+            (candidateRoot.get("id") || candidateRoot.get("url") || candidateRoot.get("formats") ||
+             candidateRoot.get("requested_formats") || candidateRoot.get("entries") || candidateRoot.get("title"))) {
+            root = std::move(candidateRoot);
+            return true;
+        }
+        bestErrPos = (std::max)(bestErrPos, startPos + parser.errorPos());
+        return false;
+    };
+
+    // Pass 1: try starts at index 0 or right after '\n' (or BOM + '{')
+    if (jsonUtf8[0] == '{' || (jsonUtf8.size() >= 4 && static_cast<unsigned char>(jsonUtf8[0]) == 0xEF && jsonUtf8[3] == '{')) {
+        parsedOk = tryParseAt(0);
+    }
+    for (size_t pos = 0; !parsedOk;) {
+        const size_t nl = jsonUtf8.find('\n', pos);
+        if (nl == std::string::npos || nl + 1 >= jsonUtf8.size()) break;
+        size_t next = nl + 1;
+        while (next < jsonUtf8.size() && (jsonUtf8[next] == ' ' || jsonUtf8[next] == '\t' || jsonUtf8[next] == '\r')) {
+            ++next;
+        }
+        if (next < jsonUtf8.size() && jsonUtf8[next] == '{') {
+            parsedOk = tryParseAt(next);
+        }
+        pos = nl + 1;
+    }
+    // Pass 2: fallback scan for first valid '{' anywhere
+    if (!parsedOk) {
+        size_t pos = 0;
+        while (!parsedOk && (pos = jsonUtf8.find('{', pos)) != std::string::npos) {
+            parsedOk = tryParseAt(pos);
+            if (!parsedOk) ++pos;
+        }
+    }
+
+    if (!parsedOk) {
+        const size_t tailStart = jsonUtf8.size() > 140 ? (jsonUtf8.size() - 140) : 0;
+        const std::string snippet = "len=" + std::to_string(jsonUtf8.size()) +
+            ", errPos=" + std::to_string(bestErrPos) +
+            ", head=" + jsonUtf8.substr(0, (std::min<size_t>)(120, jsonUtf8.size())) +
+            ", tail=" + jsonUtf8.substr(tailStart);
+        Logger::warn(L"yt-dlp JSON parse failure: " + fromUtf8(snippet));
+        return Result<ResolvedStream>::failure(makeError(
+            MediaErrorCode::UnsupportedFormat,
+            L"URL resolver returned invalid metadata.",
+            fromUtf8("Failed to parse yt-dlp JSON output (" + snippet + ").")));
     }
 
     ResolvedStream resolved;
     resolved.title = fromUtf8(root.getString("title"));
     resolved.uploader = fromUtf8(root.getString("uploader", root.getString("channel")));
     resolved.thumbnailUrl = fromUtf8(root.getString("thumbnail"));
+    if (const JsonVal* thumbs = root.get("thumbnails");
+        thumbs && thumbs->kind == JsonVal::Kind::Array && !thumbs->arrVal.empty()) {
+        int bestPref = -1;
+        for (const auto& t : thumbs->arrVal) {
+            if (t.kind != JsonVal::Kind::Object) continue;
+            const std::string tUrl = t.getString("url");
+            if (tUrl.empty()) continue;
+            const std::string lowUrl = asciiLower(tUrl);
+            const bool isJpgPng = (lowUrl.find(".jpg") != std::string::npos ||
+                                   lowUrl.find(".jpeg") != std::string::npos ||
+                                   lowUrl.find(".png") != std::string::npos);
+            const int tw = static_cast<int>(t.getNumber("width", 0.0));
+            const int pref = (isJpgPng ? 10000 : 0) + (tw > 0 ? (std::min)(tw, 640) : 100);
+            if (pref > bestPref) {
+                resolved.thumbnailUrl = fromUtf8(tUrl);
+                bestPref = pref;
+            }
+        }
+    }
     resolved.durationSeconds = root.getNumber("duration", 0.0);
     resolved.isLive = root.getBool("is_live", false);
 
@@ -653,6 +752,47 @@ Result<ResolvedStream> YtdlpResolver::parseJsonOutput(const std::string& jsonUtf
     resolved.source.isAudioOnly = resolved.isAudioOnly;
     resolved.source.isLiveStream = resolved.isLive;
     resolved.source.resolvedFromWeb = true;
+
+    // Extract best storyboard sprite-sheet track (for crisp instant seekbar hover previews)
+    if (const JsonVal* allFormats = root.get("formats");
+        allFormats && allFormats->kind == JsonVal::Kind::Array) {
+        int bestScore = -1;
+        for (const auto& fmt : allFormats->arrVal) {
+            if (fmt.kind != JsonVal::Kind::Object) continue;
+            if (asciiLower(fmt.getString("format_note")) != "storyboard" &&
+                fmt.getString("protocol") != "mhtml") {
+                continue;
+            }
+            const int tw = static_cast<int>(fmt.getNumber("width", 0.0));
+            const int th = static_cast<int>(fmt.getNumber("height", 0.0));
+            const int rows = static_cast<int>(fmt.getNumber("rows", 0.0));
+            const int cols = static_cast<int>(fmt.getNumber("columns", 0.0));
+            const JsonVal* frags = fmt.get("fragments");
+            if (tw <= 0 || th <= 0 || rows <= 0 || cols <= 0 ||
+                !frags || frags->kind != JsonVal::Kind::Array || frags->arrVal.empty()) {
+                continue;
+            }
+            // Prefer ~160-320px wide tiles (sb0 320x180 or sb1 160x90) over tiny 48x27 sb3
+            const int score = (tw <= 320) ? (1000 + tw) : (1000 - std::abs(tw - 240));
+            if (score > bestScore) {
+                StoryboardTrack candidateTrack;
+                candidateTrack.tileWidth = tw;
+                candidateTrack.tileHeight = th;
+                candidateTrack.rows = rows;
+                candidateTrack.columns = cols;
+                for (const auto& frag : frags->arrVal) {
+                    if (frag.kind != JsonVal::Kind::Object) continue;
+                    const std::string fUrl = frag.getString("url");
+                    if (fUrl.empty()) continue;
+                    candidateTrack.fragments.push_back({fromUtf8(fUrl), frag.getNumber("duration", 0.0)});
+                }
+                if (candidateTrack.valid()) {
+                    resolved.source.storyboard = std::move(candidateTrack);
+                    bestScore = score;
+                }
+            }
+        }
+    }
     applyHttpHeaders(headerSourceObj->get("http_headers"), resolved.source);
     if (resolved.source.userAgent.empty() && resolved.source.referrer.empty() && resolved.source.httpHeaders.empty()) {
         applyHttpHeaders(root.get("http_headers"), resolved.source);
@@ -661,35 +801,33 @@ Result<ResolvedStream> YtdlpResolver::parseJsonOutput(const std::string& jsonUtf
     return Result<ResolvedStream>::success(std::move(resolved));
 }
 
-Result<ResolvedStream> YtdlpResolver::resolve(const std::wstring& websiteUrl,
-                                              const std::wstring& configuredExePath,
-                                              int timeoutSeconds,
-                                              std::atomic_bool* cancelFlag,
-                                              bool allowAutoDownload) {
-    const auto parsedInput = MediaSource::parse(websiteUrl);
-    if (!parsedInput.succeeded() || !parsedInput.value.isNetwork()) {
-        return Result<ResolvedStream>::failure(makeError(
-            MediaErrorCode::InvalidSource,
-            L"Only valid HTTP/HTTPS URLs can be passed to the external resolver."));
-    }
+namespace {
 
-    const auto exeResult = allowAutoDownload
-        ? ensureExecutable(configuredExePath)
-        : [&]() -> Result<std::filesystem::path> {
-              const auto p = findExecutable(configuredExePath);
-              if (!p.empty()) return Result<std::filesystem::path>::success(p);
-              return Result<std::filesystem::path>::failure(makeError(
-                  MediaErrorCode::DependencyMissing,
-                  L"yt-dlp.exe was not found on PATH or in Preferences.",
-                  L"External URL resolver unavailable.",
-                  L"Install yt-dlp.exe or configure its path in File -> Preferences -> Network."));
-          }();
-    if (!exeResult.succeeded()) {
-        return Result<ResolvedStream>::failure(exeResult.error);
+std::wstring decodeYtdlpOutput(const std::string& raw) {
+    if (raw.empty()) return {};
+    const int utf8Len = MultiByteToWideChar(
+        CP_UTF8, MB_ERR_INVALID_CHARS, raw.data(), static_cast<int>(raw.size()), nullptr, 0);
+    if (utf8Len > 0) {
+        std::wstring out(static_cast<size_t>(utf8Len), L'\0');
+        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, raw.data(), static_cast<int>(raw.size()), out.data(), utf8Len);
+        return out;
     }
-    const std::filesystem::path exe = exeResult.value;
+    // Python on Windows may emit CP_ACP (e.g., Windows-1252 0x92 right apostrophe) to non-TTY pipes.
+    const int acpLen = MultiByteToWideChar(CP_ACP, 0, raw.data(), static_cast<int>(raw.size()), nullptr, 0);
+    if (acpLen > 0) {
+        std::wstring out(static_cast<size_t>(acpLen), L'\0');
+        MultiByteToWideChar(CP_ACP, 0, raw.data(), static_cast<int>(raw.size()), out.data(), acpLen);
+        return out;
+    }
+    return fromUtf8(raw);
+}
 
-    const bool playlistMode = isLikelyPlaylistOnlyUrl(parsedInput.value.location);
+}  // namespace
+
+std::vector<std::wstring> YtdlpResolver::buildResolveArgs(const std::filesystem::path& exe,
+                                                          const std::wstring& cleanUrl,
+                                                          const YtdlpResolveOptions& options) {
+    const bool playlistMode = isLikelyPlaylistOnlyUrl(cleanUrl);
     std::vector<std::wstring> args = {
         exe.wstring(),
         playlistMode ? L"--flat-playlist" : L"--no-playlist",
@@ -698,12 +836,16 @@ Result<ResolvedStream> YtdlpResolver::resolve(const std::wstring& websiteUrl,
         L"-f",
         L"bv*[vcodec!=none]+ba[acodec!=none]/b[vcodec!=none][acodec!=none]/ba[acodec!=none]/b",
         L"--socket-timeout",
-        std::to_wstring(std::clamp(timeoutSeconds, 3, 90))
+        std::to_wstring(std::clamp(options.timeoutSeconds, 3, 90))
     };
+    if (playlistMode) {
+        args.push_back(L"--playlist-items");
+        args.push_back(L"1-100");
+    }
 
     std::error_code ec;
     const auto ffmpegInDir = exe.parent_path() / L"ffmpeg.exe";
-    if (std::filesystem::exists(ffmpegInDir, ec)) {
+    if (!exe.empty() && std::filesystem::exists(ffmpegInDir, ec)) {
         args.push_back(L"--ffmpeg-location");
         args.push_back(exe.parent_path().wstring());
     }
@@ -715,8 +857,105 @@ Result<ResolvedStream> YtdlpResolver::resolve(const std::wstring& websiteUrl,
         args.push_back(jsRuntimeName + L":" + jsRuntimeExe.wstring());
     }
 
+    const std::wstring cookiesFile = trim(options.cookiesFile);
+    const std::wstring cookiesBrowser = toLower(trim(options.cookiesBrowser));
+    if (!cookiesFile.empty()) {
+        args.push_back(L"--cookies");
+        args.push_back(cookiesFile);
+    } else if (!cookiesBrowser.empty() && cookiesBrowser != L"none") {
+        args.push_back(L"--cookies-from-browser");
+        args.push_back(cookiesBrowser);
+    }
+
+    const std::wstring proxyUrl = trim(options.proxyUrl);
+    if (!proxyUrl.empty()) {
+        args.push_back(L"--proxy");
+        args.push_back(proxyUrl);
+    }
+
+    const std::wstring ua = trim(options.userAgent);
+    if (!ua.empty()) {
+        args.push_back(L"--user-agent");
+        args.push_back(ua);
+    }
+
     args.push_back(L"--");
-    args.push_back(parsedInput.value.location);
+    args.push_back(cleanUrl);
+    return args;
+}
+
+MediaError YtdlpResolver::classifyResolveFailure(const std::string& rawOutput) {
+    const std::wstring tech = decodeYtdlpOutput(rawOutput.substr(0, 750));
+    const std::wstring lower = toLower(tech);
+
+    if (lower.find(L"sign in to confirm") != std::wstring::npos ||
+        lower.find(L"not a bot") != std::wstring::npos ||
+        lower.find(L"use --cookies-from-browser") != std::wstring::npos) {
+        return makeError(
+            MediaErrorCode::AuthenticationFailed,
+            L"YouTube requires signed-in browser cookies to verify this session.",
+            tech,
+            L"Sign in to YouTube in your browser (Firefox works directly even while open; Chrome/Edge may need a Netscape cookies.txt export). "
+            L"Then choose your Browser cookies or Cookies file in File -> Open URL (Ctrl+U) or File -> Preferences.");
+    }
+
+    if (lower.find(L"could not copy chrome cookie") != std::wstring::npos ||
+        lower.find(L"failed to decrypt") != std::wstring::npos ||
+        lower.find(L"dpapi") != std::wstring::npos ||
+        lower.find(L"cookie database") != std::wstring::npos ||
+        lower.find(L"could not find cookies") != std::wstring::npos) {
+        return makeError(
+            MediaErrorCode::AuthenticationFailed,
+            L"Could not read cookies from the selected browser.",
+            tech,
+            L"Close that browser completely and retry, switch 'Browser cookies' to Firefox, or select an exported Netscape cookies.txt file.");
+    }
+
+    return makeError(
+        MediaErrorCode::InvalidSource,
+        L"Could not extract a playable stream from this URL.",
+        tech,
+        L"Verify the link in a browser. If the site requires an account, configure Browser cookies or a cookies.txt file in Open URL or Preferences.");
+}
+
+Result<ResolvedStream> YtdlpResolver::resolve(const std::wstring& websiteUrl,
+                                              const std::wstring& configuredExePath,
+                                              int timeoutSeconds,
+                                              std::atomic_bool* cancelFlag,
+                                              bool allowAutoDownload) {
+    YtdlpResolveOptions opts;
+    opts.configuredExePath = configuredExePath;
+    opts.timeoutSeconds = timeoutSeconds;
+    opts.cancelFlag = cancelFlag;
+    opts.allowAutoDownload = allowAutoDownload;
+    return resolve(websiteUrl, opts);
+}
+
+Result<ResolvedStream> YtdlpResolver::resolve(const std::wstring& websiteUrl,
+                                              const YtdlpResolveOptions& options) {
+    const auto parsedInput = MediaSource::parse(websiteUrl);
+    if (!parsedInput.succeeded() || !parsedInput.value.isNetwork()) {
+        return Result<ResolvedStream>::failure(makeError(
+            MediaErrorCode::InvalidSource,
+            L"Only valid HTTP/HTTPS URLs can be passed to the external resolver."));
+    }
+
+    const auto exeResult = options.allowAutoDownload
+        ? ensureExecutable(options.configuredExePath)
+        : [&]() -> Result<std::filesystem::path> {
+              const auto p = findExecutable(options.configuredExePath);
+              if (!p.empty()) return Result<std::filesystem::path>::success(p);
+              return Result<std::filesystem::path>::failure(makeError(
+                  MediaErrorCode::DependencyMissing,
+                  L"yt-dlp.exe was not found on PATH or in Preferences.",
+                  L"External URL resolver unavailable.",
+                  L"Install yt-dlp.exe or configure its path in File -> Preferences -> Network."));
+          }();
+    if (!exeResult.succeeded()) {
+        return Result<ResolvedStream>::failure(exeResult.error);
+    }
+    const std::filesystem::path exe = exeResult.value;
+    const std::vector<std::wstring> args = buildResolveArgs(exe, parsedInput.value.location, options);
 
     std::wstring cmdLine;
     for (size_t i = 0; i < args.size(); ++i) {
@@ -764,12 +1003,13 @@ Result<ResolvedStream> YtdlpResolver::resolve(const std::wstring& websiteUrl,
 
     std::string stdoutBuf;
     std::string stderrBuf;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(std::clamp(timeoutSeconds, 3, 90));
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(std::clamp(options.timeoutSeconds, 3, 90));
     bool timedOut = false;
     bool cancelled = false;
 
+    constexpr size_t kMaxStdoutBytes = 64 * 1024 * 1024;
     for (;;) {
-        if (cancelFlag && cancelFlag->load()) {
+        if (options.cancelFlag && options.cancelFlag->load()) {
             cancelled = true;
             TerminateProcess(pi.hProcess, 1);
             break;
@@ -779,11 +1019,18 @@ Result<ResolvedStream> YtdlpResolver::resolve(const std::wstring& websiteUrl,
             TerminateProcess(pi.hProcess, 1);
             break;
         }
-        drainPipe(stdoutRead, stdoutBuf, 8 * 1024 * 1024);
+        drainPipe(stdoutRead, stdoutBuf, kMaxStdoutBytes);
         drainPipe(stderrRead, stderrBuf, 256 * 1024);
         if (WaitForSingleObject(pi.hProcess, 40) == WAIT_OBJECT_0) {
-            drainPipe(stdoutRead, stdoutBuf, 8 * 1024 * 1024);
-            drainPipe(stderrRead, stderrBuf, 256 * 1024);
+            for (int flushPass = 0; flushPass < 4; ++flushPass) {
+                drainPipe(stdoutRead, stdoutBuf, kMaxStdoutBytes);
+                drainPipe(stderrRead, stderrBuf, 256 * 1024);
+                DWORD remOut = 0;
+                if (!PeekNamedPipe(stdoutRead, nullptr, 0, nullptr, &remOut, nullptr) || remOut == 0) {
+                    if (flushPass > 0) break;
+                    Sleep(15);
+                }
+            }
             break;
         }
     }
@@ -804,10 +1051,7 @@ Result<ResolvedStream> YtdlpResolver::resolve(const std::wstring& websiteUrl,
     if (exitCode != 0) {
         Logger::warn(L"yt-dlp failed for URL: " + sanitizeUrlForLog(websiteUrl));
         const std::string errMsg = !stderrBuf.empty() ? stderrBuf : stdoutBuf;
-        return Result<ResolvedStream>::failure(makeError(
-            MediaErrorCode::InvalidSource,
-            L"Could not extract a playable stream from this URL.",
-            fromUtf8(errMsg.substr(0, 600))));
+        return Result<ResolvedStream>::failure(classifyResolveFailure(errMsg));
     }
 
     return parseJsonOutput(stdoutBuf, parsedInput.value.location);

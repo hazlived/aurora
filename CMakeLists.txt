@@ -49,6 +49,10 @@ add_library(AuroraCore STATIC
     src/library/library_scanner.h
     src/ui/theme.cpp
     src/ui/theme.h
+    src/ui/liquid_glass.cpp
+    src/ui/liquid_glass.h
+    src/ui/studio_skeuo.cpp
+    src/ui/studio_skeuo.h
     src/ui/dialogs.cpp
     src/ui/dialogs.h
     src/ui/audio_sub_dialogs.cpp
@@ -86,7 +90,7 @@ target_link_libraries(AuroraCore PUBLIC
     "${AURORA_FFMPEG_ROOT}/lib/avutil.lib"
     "${AURORA_FFMPEG_ROOT}/lib/swscale.lib"
     "${AURORA_FFMPEG_ROOT}/lib/swresample.lib"
-    comctl32 comdlg32 shell32 shlwapi ole32 advapi32 winsqlite3 windowscodecs d3d11 dxgi dxguid winhttp
+    comctl32 comdlg32 shell32 shlwapi ole32 advapi32 winsqlite3 windowscodecs d3d11 dxgi dxguid winhttp msimg32 d2d1 dwrite dwmapi uxtheme
 )
 
 add_executable(AuroraPlayer WIN32

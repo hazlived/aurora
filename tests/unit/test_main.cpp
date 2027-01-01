@@ -71,16 +71,37 @@ void testLoggerAndSettings() {
     EXPECT(std::filesystem::exists(aurora::Logger::logFilePath(), ec));
 
     aurora::SettingsStore store(tempRoot / L"settings.ini");
-    EXPECT(store.load().theme == aurora::ThemeMode::Light);
-    EXPECT(aurora::getThemePalette(aurora::ThemeMode::Light).background == RGB(242, 239, 233));
-    EXPECT(aurora::getThemePalette(aurora::ThemeMode::Dark).background == RGB(28, 28, 30));
+    EXPECT(store.load().theme == aurora::ThemeMode::NeoBrutal);
+    EXPECT(store.load().darkMode == false);
+    EXPECT(aurora::getThemePalette(aurora::ThemeMode::NeoBrutal, false).background == RGB(242, 239, 233));
+    EXPECT(aurora::getThemePalette(aurora::ThemeMode::NeoBrutal, true).background == RGB(24, 24, 28));
+    EXPECT(aurora::allThemeModes().size() == 4);
+    for (aurora::ThemeMode m : aurora::allThemeModes()) {
+        const auto& lt = aurora::getThemePalette(m, false);
+        const auto& dk = aurora::getThemePalette(m, true);
+        EXPECT(lt.darkMode == false);
+        EXPECT(dk.darkMode == true);
+        EXPECT(lt.background != dk.background);
+        for (aurora::ThemeCursorKind k : {aurora::ThemeCursorKind::Arrow, aurora::ThemeCursorKind::Hand, aurora::ThemeCursorKind::SizeWE}) {
+            EXPECT(aurora::getThemeCursor(m, false, 96, k) != nullptr);
+            EXPECT(aurora::getThemeCursor(m, true, 96, k) != nullptr);
+        }
+    }
 
     aurora::AppSettings s;
-    EXPECT(s.theme == aurora::ThemeMode::Light);
+    EXPECT(s.theme == aurora::ThemeMode::NeoBrutal);
+    EXPECT(s.darkMode == false);
+    s.theme = aurora::ThemeMode::LiquidGlass;
+    s.darkMode = true;
+    EXPECT(store.save(s));
+    const auto reloadedGlass = store.load();
+    EXPECT(reloadedGlass.theme == aurora::ThemeMode::LiquidGlass);
+    EXPECT(reloadedGlass.darkMode == true);
     s.width = 1440;
     s.height = 900;
     s.sidebarVisible = false;
-    s.theme = aurora::ThemeMode::Light;
+    s.theme = aurora::ThemeMode::NeoBrutal;
+    s.darkMode = false;
     s.volume = 64;
     s.equalizerEnabled = true;
     s.equalizerBands[0] = 3.5;
@@ -92,7 +113,8 @@ void testLoggerAndSettings() {
     EXPECT(loaded.width == 1440);
     EXPECT(loaded.height == 900);
     EXPECT(loaded.sidebarVisible == false);
-    EXPECT(loaded.theme == aurora::ThemeMode::Light);
+    EXPECT(loaded.theme == aurora::ThemeMode::NeoBrutal);
+    EXPECT(loaded.darkMode == false);
     EXPECT(loaded.volume == 64);
     EXPECT(loaded.equalizerEnabled == true);
     EXPECT(loaded.equalizerBands[0] > 3.4 && loaded.equalizerBands[0] < 3.6);
@@ -447,6 +469,85 @@ void testStreamingCredentialsAndResolver() {
     EXPECT(plParsed.value.playlistEntries.size() == 2);
     EXPECT(plParsed.value.playlistEntries[0].url == L"https://www.youtube.com/watch?v=dQw4w9WgXcQ");
     EXPECT(plParsed.value.playlistEntries[1].title == L"Second Track");
+
+    // Cookie/proxy/UA argument building and bot/DPAPI error diagnostics
+    aurora::YtdlpResolveOptions browserOpts;
+    browserOpts.cookiesBrowser = L"Firefox";
+    browserOpts.proxyUrl = L"http://127.0.0.1:8080";
+    browserOpts.userAgent = L"CustomUA/1.0";
+    const auto argsBrowser = aurora::YtdlpResolver::buildResolveArgs(
+        L"yt-dlp.exe", L"https://www.youtube.com/watch?v=49tQU4oochw", browserOpts);
+    auto hasPair = [](const std::vector<std::wstring>& a, const wchar_t* k, const wchar_t* v) {
+        for (size_t i = 0; i + 1 < a.size(); ++i) {
+            if (a[i] == k && a[i + 1] == v) return true;
+        }
+        return false;
+    };
+    EXPECT(hasPair(argsBrowser, L"--cookies-from-browser", L"firefox"));
+    EXPECT(hasPair(argsBrowser, L"--proxy", L"http://127.0.0.1:8080"));
+    EXPECT(hasPair(argsBrowser, L"--user-agent", L"CustomUA/1.0"));
+
+    // cookies.txt takes precedence over browser name when both set
+    browserOpts.cookiesFile = L"C:\\cookies\\yt.txt";
+    const auto argsFile = aurora::YtdlpResolver::buildResolveArgs(
+        L"yt-dlp.exe", L"https://www.youtube.com/watch?v=49tQU4oochw", browserOpts);
+    EXPECT(hasPair(argsFile, L"--cookies", L"C:\\cookies\\yt.txt"));
+    EXPECT(!hasPair(argsFile, L"--cookies-from-browser", L"firefox"));
+
+    // CP1252 apostrophe (0x92) decodes cleanly without mojibake & sets clear recovery guidance
+    const std::string botRaw = "ERROR: [youtube] 49tQU4oochw: Sign in to confirm you\x92re not a bot. Use --cookies-from-browser or --cookies for the authentication.";
+    const auto botErr = aurora::YtdlpResolver::classifyResolveFailure(botRaw);
+    EXPECT(botErr.code == aurora::MediaErrorCode::AuthenticationFailed);
+    EXPECT(botErr.userMessage.find(L"cookies") != std::wstring::npos);
+    EXPECT(botErr.technicalDetails.find(L'\xFFFD') == std::wstring::npos);
+    EXPECT(!botErr.suggestedAction.empty());
+
+    const auto dpapiErr = aurora::YtdlpResolver::classifyResolveFailure("ERROR: Could not copy Chrome cookie database");
+    EXPECT(dpapiErr.code == aurora::MediaErrorCode::AuthenticationFailed);
+    EXPECT(dpapiErr.userMessage.find(L"cookies") != std::wstring::npos);
+    EXPECT(dpapiErr.suggestedAction.find(L"Firefox") != std::wstring::npos);
+
+    // JSON edge cases: BOM + warning line containing '{' + Python NaN/Infinity + trailing text
+    const std::string trickyJson =
+        "\xEF\xBB\xBF"
+        "WARNING: {ignore this debug brace\n"
+        "{\"title\": \"Test\\u2019s Clip\", \"aspect_ratio\": NaN, \"fps\": Infinity, "
+        "\"url\": \"https://cdn.example.com/v.mp4\", \"duration\": 42}\n"
+        "[download] trailing log line\n";
+    const auto trickyParsed = aurora::YtdlpResolver::parseJsonOutput(trickyJson, L"https://example.com/watch");
+    EXPECT(trickyParsed.succeeded());
+    EXPECT(trickyParsed.value.title == L"Test\x2019s Clip");
+    EXPECT(trickyParsed.value.source.location == L"https://cdn.example.com/v.mp4");
+
+    // Storyboard sprite-sheet selection + crop helper verification
+    const std::string sbJson = R"({
+        "title": "Long Video",
+        "duration": 1207.0,
+        "thumbnail": "https://i.ytimg.com/vi/abc/hqdefault.jpg",
+        "url": "https://cdn.example.com/video.mp4",
+        "formats": [
+            {"format_id": "sb3", "format_note": "storyboard", "width": 48, "height": 27, "rows": 10, "columns": 10,
+             "fragments": [{"url": "https://i.ytimg.com/sb/abc/M0.jpg", "duration": 1207.0}]},
+            {"format_id": "sb0", "format_note": "storyboard", "width": 320, "height": 180, "rows": 3, "columns": 3,
+             "fragments": [{"url": "https://i.ytimg.com/sb/abc/L3/M0.jpg", "duration": 89.04},
+                           {"url": "https://i.ytimg.com/sb/abc/L3/M1.jpg", "duration": 89.04}]}
+        ]
+    })";
+    const auto sbParsed = aurora::YtdlpResolver::parseJsonOutput(sbJson, L"https://www.youtube.com/watch?v=abc");
+    EXPECT(sbParsed.succeeded());
+    EXPECT(sbParsed.value.source.storyboard.valid());
+    EXPECT(sbParsed.value.source.storyboard.tileWidth == 320);
+    EXPECT(sbParsed.value.source.storyboard.rows == 3);
+    EXPECT(sbParsed.value.source.storyboard.columns == 3);
+    EXPECT(sbParsed.value.source.storyboard.fragments.size() == 2);
+
+    aurora::VideoFrameBgra sheet;
+    sheet.width = 20;
+    sheet.height = 10;
+    sheet.pixels.resize(20 * 10 * 4, 255);
+    const auto cropped = aurora::MediaProber::cropAndScaleBgra(sheet, 10, 0, 10, 10, 10);
+    EXPECT(cropped.width == 10 && cropped.height == 10);
+    EXPECT(cropped.pixels.size() == 10 * 10 * 4);
 }
 
 void testDatabaseAndLibraryScanner() {

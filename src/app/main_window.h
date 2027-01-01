@@ -6,6 +6,8 @@
 #include "../media/media_prober.h"
 #include "../playlist/playlist_manager.h"
 #include "../settings/settings_store.h"
+#include "../ui/liquid_glass.h"
+#include "../ui/studio_skeuo.h"
 #include <windows.h>
 #include <atomic>
 #include <memory>
@@ -73,7 +75,11 @@ enum PlayerCommand : int {
     CommandToggleDrawer = 3053,
     CommandToggleSubtitles = 3054,
     CommandSpeedDialog = 3055,
-    CommandCycleAspectRatio = 3056
+    CommandCycleAspectRatio = 3056,
+    CommandThemeNeoBrutal = 3057,
+    CommandThemeSkeuomorphic = 3058,
+    CommandThemeLiquidGlass = 3059,
+    CommandThemeStudio = 3060
 };
 
 enum class DrawerTab {
@@ -102,6 +108,8 @@ private:
         HitToolbarSubs,
         HitToolbarVideo,
         HitToolbarTools,
+        HitToolbarThemes,
+        HitToolbarDarkMode,
         HitToolbarSidebar,
         HitOpenBtn,
         HitMinBtn,
@@ -166,6 +174,15 @@ private:
     void releaseHoverBackBuffer();
     void paintAll(HDC targetDc, int width, int height);
     void paintTimelineAndDeck(HDC dc);
+    void paintGlassMainWindow(HDC dc, int width, int height);
+    void paintGlassTimelineAndDeck(HDC dc, RECT containerRect, bool drawOuterPanel = true);
+    void paintGlassHoverPreview(HDC dc, RECT box);
+    void paintStudioSkeuoMainWindow(HDC dc, int width, int height);
+    void paintStudioSkeuoTimelineAndDeck(HDC dc, RECT containerRect, bool drawOuterPanel = true);
+    void paintStudioSkeuoHoverPreview(HDC dc, RECT box);
+    void syncGlassWindowChrome();
+    void rebuildAmbientAura();
+    void releaseAmbientAura();
     void paintHoverPreviewBox(HDC dc, RECT box);
     void paintVinylDeck(HDC targetDc, int width, int height);
     void syncPipOverlayWindow();
@@ -220,6 +237,9 @@ private:
     void togglePipMode();
     void toggleTheaterMode();
     void toggleDrawer();
+    void setTheme(ThemeMode mode);
+    void setDarkMode(bool dark);
+    void applyThemeVisuals();
     void showToolbarMenu(HitZone zone);
     void showMainPopupMenu(POINT screenPt);
     void showVideoContextMenu(POINT screenPt);
@@ -276,13 +296,20 @@ private:
     int vinylBgMaxR_ = 0;
     bool vinylBgWide_ = false;
     UINT vinylBgDpi_ = 96;
-    ThemeMode vinylBgTheme_ = ThemeMode::Dark;
+    ThemeMode vinylBgTheme_ = ThemeMode::NeoBrutal;
+    bool vinylBgDarkMode_ = false;
 
     HDC hvMemDc_{};
     HBITMAP hvMemBmp_{};
     HGDIOBJ hvOldBmp_{};
     int hvBufW_ = 0;
     int hvBufH_ = 0;
+
+    GlassRenderer glass_;
+    GlassRenderer hvGlass_;
+    GlassRenderer pipGlass_;
+    HBITMAP ambientAuraBmp_{};
+    std::wstring ambientAuraSource_;
 
     // Fonts (Grotesque bold uppercase + crisp monospace)
     HFONT fontTitle_{};
@@ -299,6 +326,8 @@ private:
     RECT tbSubsRect_{};
     RECT tbVideoRect_{};
     RECT tbToolsRect_{};
+    RECT tbThemesRect_{};
+    RECT tbDarkModeRect_{};
     RECT tbSidebarRect_{};
     RECT openBtnRect_{};
     RECT titleTextRect_{};
@@ -404,6 +433,10 @@ private:
     double visualPositionSec_ = 0.0;
     double timelineHoverAnim_ = 0.0;
     double hoverRevealAnim_ = 0.0;
+    double hoverZoneBlend_ = 0.0;
+    double fsOverlayAlpha_ = 1.0;
+    bool fsHidingFade_ = false;
+    HitZone prevAnimHoverZone_ = HitNone;
     int loadingSweepStep_ = 0;
     int lastPlayheadPx_ = -1;
     bool uiAnimTimerActive_ = false;
@@ -435,11 +468,15 @@ private:
     std::mutex previewMutex_;
     double previewFrameTimeSec_ = -1.0;
     double lastRequestedPreviewSec_ = -1.0;
+    double pendingPreviewSec_ = -1.0;
+    bool previewPending_ = false;
     std::atomic_bool previewInFlight_{false};
     std::atomic_bool resizeRedrawQueued_{false};
     uint64_t pendingUrlGeneration_ = 0;
     std::shared_ptr<std::atomic_bool> urlResolveCancel_;
     VideoFrameBgra previewFrame_;
+    VideoFrameBgra cachedNetworkThumb_;
+    std::unordered_map<int, VideoFrameBgra> storyboardCache_;
     std::unordered_map<std::wstring, VideoFrameBgra> drawerThumbs_;
 };
 

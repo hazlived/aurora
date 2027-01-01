@@ -1,4 +1,5 @@
 #include "dialogs.h"
+#include "liquid_glass.h"
 #include "theme.h"
 #include "../utilities/string_utils.h"
 
@@ -79,7 +80,7 @@ void runModalWindow(HWND parent, HWND dlg, bool& doneFlag) {
 
 }  // namespace
 
-void showTextInspectorDialog(HWND parent, const std::wstring& title, const std::wstring& body, ThemeMode) {
+void showTextInspectorDialog(HWND parent, const std::wstring& title, const std::wstring& body, ThemeMode theme, bool darkMode) {
     HINSTANCE inst = GetModuleHandleW(nullptr);
     ensureDialogClassRegistered(inst);
     const UINT dpi = parent ? GetDpiForWindow(parent) : 96;
@@ -112,11 +113,12 @@ void showTextInspectorDialog(HWND parent, const std::wstring& title, const std::
     GetClientRect(dlg, &r);
     SendMessageW(dlg, WM_SIZE, 0, MAKELPARAM(r.right, r.bottom));
 
+    applyGlassDialogTheme(dlg, theme, darkMode);
     runModalWindow(parent, dlg, state.done);
     DeleteObject(font);
 }
 
-void showMediaInfoDialog(HWND parent, const MediaInfo& info, const std::wstring& sourceLocation, ThemeMode theme) {
+void showMediaInfoDialog(HWND parent, const MediaInfo& info, const std::wstring& sourceLocation, ThemeMode theme, bool darkMode) {
     std::wostringstream ss;
     ss << L"Source: " << (sourceLocation.empty() ? L"(none)" : sanitizeUrlForLog(sourceLocation)) << L"\r\n";
     ss << L"Container: " << (info.container.empty() ? L"Unknown" : info.container);
@@ -167,10 +169,10 @@ void showMediaInfoDialog(HWND parent, const MediaInfo& info, const std::wstring&
         }
     }
 
-    showTextInspectorDialog(parent, L"Media Information", ss.str(), theme);
+    showTextInspectorDialog(parent, L"Media Information", ss.str(), theme, darkMode);
 }
 
-void showPlaybackStatsDialog(HWND parent, PlaybackController& controller, ThemeMode theme) {
+void showPlaybackStatsDialog(HWND parent, PlaybackController& controller, ThemeMode theme, bool darkMode) {
     const PlaybackStats st = controller.playbackStats();
     std::wostringstream ss;
     ss << L"Playback State: ";
@@ -203,11 +205,11 @@ void showPlaybackStatsDialog(HWND parent, PlaybackController& controller, ThemeM
     ss << L"Demuxer Cache Duration: " << st.cacheDurationSeconds << L" s\r\n";
     ss << L"Demuxer Cache Used: " << formatBytes(static_cast<std::uint64_t>(std::max<std::int64_t>(0, st.cacheUsedBytes))) << L"\r\n";
 
-    showTextInspectorDialog(parent, L"Playback Statistics", ss.str(), theme);
+    showTextInspectorDialog(parent, L"Playback Statistics", ss.str(), theme, darkMode);
 }
 
-void showErrorDetailsDialog(HWND parent, const MediaError& err, ThemeMode theme) {
-    showTextInspectorDialog(parent, L"Error Details", err.formatFull(), theme);
+void showErrorDetailsDialog(HWND parent, const MediaError& err, ThemeMode theme, bool darkMode) {
+    showTextInspectorDialog(parent, L"Error Details", err.formatFull(), theme, darkMode);
 }
 
 }  // namespace aurora

@@ -1,4 +1,5 @@
 #include "dialogs.h"
+#include "liquid_glass.h"
 #include "../utilities/string_utils.h"
 
 #include <commctrl.h>
@@ -276,6 +277,7 @@ bool showVideoAdjustmentsDialog(HWND parent, PlaybackController& controller, App
         return TRUE;
     }, reinterpret_cast<LPARAM>(font));
 
+    applyGlassDialogTheme(dlg, settings.theme, settings.darkMode);
     if (parent) EnableWindow(parent, FALSE);
     ShowWindow(dlg, SW_SHOW);
     UpdateWindow(dlg);
