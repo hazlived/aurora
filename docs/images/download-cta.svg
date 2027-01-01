@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="700" height="102" viewBox="0 0 700 102" role="img" aria-label="Download Aurora Player Portable Windows x64">
+  <!-- Hard Neo-Brutalist Offset Shadow -->
+  <rect x="12" y="12" width="680" height="82" fill="#000000"/>
+  <!-- Button Body -->
+  <rect x="4" y="4" width="680" height="82" fill="#C6F91F" stroke="#000000" stroke-width="4"/>
+
+  <!-- Left Vector Icon Box -->
+  <rect x="18" y="16" width="58" height="58" fill="#FFD23F" stroke="#000000" stroke-width="3"/>
+  <rect x="43" y="24" width="8" height="20" fill="#000000"/>
+  <polygon points="33,40 61,40 47,55" fill="#000000"/>
+  <rect x="31" y="59" width="32" height="5" fill="#000000"/>
+
+  <!-- Button Label -->
+  <text x="94" y="40" font-family="Arial Black, Segoe UI, sans-serif" font-size="22" font-weight="900" fill="#000000" letter-spacing="0.5">DOWNLOAD AURORA PLAYER</text>
+  <text x="94" y="64" font-family="Cascadia Mono, Consolas, monospace" font-size="12" font-weight="700" fill="#111111">WINDOWS X64 PORTABLE ZIP  //  LIBMPV + FFMPEG + YT-DLP INCLUDED</text>
+
+  <!-- Right Action Block -->
+  <rect x="616" y="16" width="54" height="58" fill="#3B5BFF" stroke="#000000" stroke-width="3"/>
+  <polygon points="635,32 635,58 655,45" fill="#FFFFFF"/>
+</svg>

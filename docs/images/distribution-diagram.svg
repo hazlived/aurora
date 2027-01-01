@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="220" viewBox="0 0 1200 220" role="img" aria-label="Portable Download vs Source Build Comparison">
+  <!-- Card 1: End Users -->
+  <rect x="12" y="12" width="576" height="198" fill="#000000"/>
+  <rect x="4" y="4" width="576" height="198" fill="#FFFFFF" stroke="#000000" stroke-width="4"/>
+  <rect x="4" y="4" width="576" height="46" fill="#C6F91F" stroke="#000000" stroke-width="4"/>
+  <text x="22" y="34" font-family="Arial Black, Segoe UI, sans-serif" font-size="17" font-weight="900" fill="#000000">FOR USERS  //  DOWNLOAD RELEASE ZIP (PLUG &amp; PLAY)</text>
+
+  <rect x="22" y="68" width="166" height="44" fill="#FFD23F" stroke="#000000" stroke-width="3"/>
+  <text x="105" y="95" text-anchor="middle" font-family="Cascadia Mono, Consolas, monospace" font-size="13" font-weight="700" fill="#000000">1. UNZIP ARCHIVE</text>
+  <polygon points="196,84 196,96 208,90" fill="#000000"/>
+  <rect x="216" y="68" width="174" height="44" fill="#F2EFE9" stroke="#000000" stroke-width="3"/>
+  <text x="303" y="95" text-anchor="middle" font-family="Cascadia Mono, Consolas, monospace" font-size="13" font-weight="700" fill="#000000">2. RUN AURORAPLAYER</text>
+  <polygon points="398,84 398,96 410,90" fill="#000000"/>
+  <rect x="418" y="68" width="144" height="44" fill="#3B5BFF" stroke="#000000" stroke-width="3"/>
+  <text x="490" y="95" text-anchor="middle" font-family="Cascadia Mono, Consolas, monospace" font-size="13" font-weight="700" fill="#FFFFFF">3. READY NOW</text>
+
+  <text x="22" y="142" font-family="Segoe UI, sans-serif" font-size="15" font-weight="700" fill="#000000">No separate libmpv, FFmpeg, or yt-dlp install required.</text>
+  <text x="22" y="168" font-family="Cascadia Mono, Consolas, monospace" font-size="13" fill="#222222">Includes libmpv-2.dll, av*-*.dll, ffmpeg.exe, ffprobe.exe,</text>
+  <text x="22" y="187" font-family="Cascadia Mono, Consolas, monospace" font-size="13" fill="#222222">yt-dlp.exe, and GLSL shaders right beside AuroraPlayer.exe.</text>
+
+  <!-- Card 2: Developers -->
+  <rect x="616" y="12" width="576" height="198" fill="#000000"/>
+  <rect x="608" y="4" width="576" height="198" fill="#FFFFFF" stroke="#000000" stroke-width="4"/>
+  <rect x="608" y="4" width="576" height="46" fill="#FFD23F" stroke="#000000" stroke-width="4"/>
+  <text x="626" y="34" font-family="Arial Black, Segoe UI, sans-serif" font-size="17" font-weight="900" fill="#000000">FOR DEVELOPERS  //  GIT CLONE (BUILD FROM SOURCE)</text>
+
+  <rect x="626" y="68" width="166" height="44" fill="#F2EFE9" stroke="#000000" stroke-width="3"/>
+  <text x="709" y="95" text-anchor="middle" font-family="Cascadia Mono, Consolas, monospace" font-size="13" font-weight="700" fill="#000000">1. GIT CLONE</text>
+  <polygon points="800,84 800,96 812,90" fill="#000000"/>
+  <rect x="820" y="68" width="184" height="44" fill="#FF4D4D" stroke="#000000" stroke-width="3"/>
+  <text x="912" y="95" text-anchor="middle" font-family="Cascadia Mono, Consolas, monospace" font-size="13" font-weight="700" fill="#FFFFFF">2. COPY RUNTIME BIN</text>
+  <polygon points="1012,84 1012,96 1024,90" fill="#000000"/>
+  <rect x="1032" y="68" width="134" height="44" fill="#C6F91F" stroke="#000000" stroke-width="3"/>
+  <text x="1099" y="95" text-anchor="middle" font-family="Cascadia Mono, Consolas, monospace" font-size="13" font-weight="700" fill="#000000">3. BUILD.PS1</text>
+
+  <text x="626" y="142" font-family="Segoe UI, sans-serif" font-size="15" font-weight="700" fill="#000000">Git tracks all C++ sources, headers, and .lib import libraries.</text>
+  <text x="626" y="168" font-family="Cascadia Mono, Consolas, monospace" font-size="13" fill="#222222">avcodec-63.dll (104.46 MB) exceeds GitHub's 100 MB file limit,</text>
+  <text x="626" y="187" font-family="Cascadia Mono, Consolas, monospace" font-size="13" fill="#222222">so copy *.dll/*.exe from the Release ZIP into external/ to compile.</text>
+</svg>

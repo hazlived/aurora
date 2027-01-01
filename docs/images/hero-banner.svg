@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="310" viewBox="0 0 1200 310" role="img" aria-label="Aurora Player Neo-Brutalist Banner">
+  <!-- Background transparent margin so hard offset shadow pops cleanly on Light and Dark GitHub -->
+  <rect x="14" y="14" width="1178" height="288" fill="#000000"/>
+  <rect x="4" y="4" width="1178" height="288" fill="#F2EFE9" stroke="#000000" stroke-width="4"/>
+
+  <!-- Top OS Window Bar -->
+  <rect x="4" y="4" width="1178" height="58" fill="#FFFFFF" stroke="#000000" stroke-width="4"/>
+
+  <!-- Brand Block -->
+  <rect x="22" y="16" width="136" height="34" fill="#FFD23F" stroke="#000000" stroke-width="3"/>
+  <polygon points="36,24 36,42 52,33" fill="#000000"/>
+  <text x="62" y="39" font-family="Arial Black, Segoe UI, sans-serif" font-size="16" font-weight="900" fill="#000000" letter-spacing="1">AURORA</text>
+
+  <!-- Rectangular Tech Tags (0px radius, no pills) -->
+  <rect x="172" y="16" width="132" height="34" fill="#3B5BFF" stroke="#000000" stroke-width="3"/>
+  <text x="238" y="38" text-anchor="middle" font-family="Cascadia Mono, Consolas, monospace" font-size="13" font-weight="700" fill="#FFFFFF">WIN32 + C++20</text>
+
+  <rect x="316" y="16" width="132" height="34" fill="#C6F91F" stroke="#000000" stroke-width="3"/>
+  <text x="382" y="38" text-anchor="middle" font-family="Cascadia Mono, Consolas, monospace" font-size="13" font-weight="700" fill="#000000">DIRECT3D 11</text>
+
+  <rect x="460" y="16" width="236" height="34" fill="#F2EFE9" stroke="#000000" stroke-width="3"/>
+  <text x="578" y="38" text-anchor="middle" font-family="Cascadia Mono, Consolas, monospace" font-size="13" font-weight="700" fill="#000000">LIBMPV + FFMPEG + YT-DLP</text>
+
+  <!-- Window Control Blocks -->
+  <rect x="1044" y="16" width="34" height="34" fill="#F2EFE9" stroke="#000000" stroke-width="3"/>
+  <rect x="1053" y="36" width="16" height="4" fill="#000000"/>
+  <rect x="1088" y="16" width="34" height="34" fill="#FFD23F" stroke="#000000" stroke-width="3"/>
+  <rect x="1097" y="25" width="16" height="16" fill="none" stroke="#000000" stroke-width="3"/>
+  <rect x="1132" y="16" width="34" height="34" fill="#FF4D4D" stroke="#000000" stroke-width="3"/>
+  <line x1="1142" y1="26" x2="1156" y2="40" stroke="#000000" stroke-width="3.5"/>
+  <line x1="1156" y1="26" x2="1142" y2="40" stroke="#000000" stroke-width="3.5"/>
+
+  <!-- Hero Content -->
+  <rect x="28" y="88" width="16" height="104" fill="#3B5BFF" stroke="#000000" stroke-width="3"/>
+  <text x="64" y="142" font-family="Arial Black, Segoe UI, sans-serif" font-size="56" font-weight="900" fill="#000000" letter-spacing="2">AURORA PLAYER</text>
+  <text x="66" y="182" font-family="Cascadia Mono, Consolas, monospace" font-size="18" font-weight="700" fill="#181818">NATIVE WINDOWS DESKTOP MEDIA PLAYER  //  ZERO ELECTRON  //  PLUG-AND-PLAY</text>
+
+  <!-- Chunky Scrubber / Status Bar -->
+  <rect x="28" y="218" width="840" height="46" fill="#FFFFFF" stroke="#000000" stroke-width="3"/>
+  <rect x="34" y="224" width="520" height="34" fill="#3B5BFF"/>
+  <!-- Chapter Ticks -->
+  <rect x="190" y="220" width="4" height="42" fill="#000000"/>
+  <rect x="380" y="220" width="4" height="42" fill="#000000"/>
+  <rect x="690" y="220" width="4" height="42" fill="#000000"/>
+  <!-- Playhead -->
+  <rect x="544" y="212" width="20" height="58" fill="#C6F91F" stroke="#000000" stroke-width="3"/>
+
+  <!-- Timecode / Platform Block -->
+  <rect x="884" y="218" width="276" height="46" fill="#000000" stroke="#000000" stroke-width="3"/>
+  <text x="1022" y="247" text-anchor="middle" font-family="Cascadia Mono, Consolas, monospace" font-size="17" font-weight="700" fill="#FFD23F">WIN10/11 X64  //  V0.2.0</text>
+</svg>

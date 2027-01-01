@@ -1,67 +1,121 @@
-# Aurora Player
+<div align="center">
 
-Aurora Player is a native C++20 Windows desktop media player (`AuroraPlayer.exe`) built directly on **Win32**, **Direct3D 11**, **`libmpv`**, **FFmpeg**, and **Windows SQLite (`winsqlite3`)** — with zero Electron, browser, or WebView dependencies.
+<img src="docs/images/hero-banner.svg" alt="Aurora Player — Native Windows C++20 Media Player" width="100%">
 
----
+<br><br>
 
-## Download & Run (Windows x64)
+<a href="https://github.com/hazlived/aurora/releases/latest">
+  <img src="docs/images/download-cta.svg" alt="Download Aurora Player for Windows x64 Portable" width="580">
+</a>
 
-1. Download **`AuroraPlayer-0.2.0-win64-portable.zip`** from the [Releases](../../releases) page.
-2. *(Optional)* Verify the archive SHA-256 hash against **`SHA256SUMS.txt`**.
-3. Extract the ZIP to any folder and launch **`AuroraPlayer.exe`**.
+<br>
 
-Settings, media library (`library.db`), logs, thumbnails, and profiles are stored cleanly per user under `%APPDATA%\AuroraPlayer`.
+<sub>Click above to open the latest Windows x64 release — extract the ZIP and run <code>AuroraPlayer.exe</code> immediately.</sub>
 
----
-
-## Features
-
-- **Neo-Brutalist Shell & Flexible Layouts**: High-contrast desktop interface (`AURORA`) with zero-flicker custom menus (`FILE`, `PLAY`, `AUDIO`, `SUBS`, `VIDEO`, `TOOLS`, `SIDEBAR`), resizable Queue/Chapters/Library drawer (`H`), Theater Mode (`T`), draggable & resizable Picture-in-Picture (`P`), and fullscreen auto-hide overlay controls (`F` / `F11`) that keep video aspect ratio intact.
-- **Direct3D 11 Video & Shaders**: Hardware-accelerated playback via `libmpv` (`auto-safe`, `d3d11va`, `dxva2`, software fallback), HDR tone-mapping, aspect ratio cycling (`A`), rotation, deinterlacing, scaling filters (`spline36`), color adjustments, and custom GLSL hook shaders (`assets/shaders/`).
-- **Audio & Rotating Audio Stage**: Dedicated rotating cover-art / geometric disc stage for all audio formats (`.mp3`, `.flac`, `.wav`, `.ogg`, `.opus`, `.aac`, `.m4a`, etc.), passthrough-clean audio (`audio-channels=auto`, `audio-normalize-downmix=no`), up to `200%` Volume Boost, mouse scroll-wheel volume control, 10-band equalizer (`lavfi`), L/R balance, audio delay, output device selection, and ReplayGain.
-- **Universal URL & YouTube Playback**: Open direct streams (`HTTP/HTTPS`, `HLS .m3u8`, `MPEG-DASH .mpd`, `RTSP`, `RTMP`, `UDP`, `TCP`, `SRT`) as well as web video/audio links and playlists (`youtube.com`, `youtu.be`, Twitch, Vimeo, SoundCloud, etc.) via `Ctrl+U`, `+URL`, drag-and-drop, or CLI arguments — powered by bundled `yt-dlp.exe`, automatic split video+audio track binding, HTTP `Content-Type` sniffing, cover-art loading, and Windows Credential Manager (`wincred`) authentication.
-- **Subtitles, Timeline & Playback Controls**: Custom Speed slider & preset popup, custom Subtitles & Styling popup (`CC`), external subtitle loading & fuzzy auto-discovery, subtitle delay, seekbar hover preview with estimated frame number (`F#<frame>`), clickable elapsed/remaining timecode toggle, A-B repeat (`L`), shuffle/repeat, replay after end-of-file, and PNG snapshots (`F12`).
-- **Library & Media Utilities**: SQLite (`winsqlite3`) library with background folder scanning, thumbnails, search/sort, Continue Watching, History, Favorites, Bookmarks (`Ctrl+B`), M3U/M3U8/PLS playlists, FFmpeg conversion/remuxing, audio extraction, stream recording, desktop capture, and 3x3 PNG contact sheets.
-- **Windows Integration**: Per-Monitor DPI v2, single-instance `WM_COPYDATA` handoff, per-user file associations (`HKCU\Software\Classes`), taskbar progress (`ITaskbarList3`), global media keys, system tray icon, Command Palette (`Ctrl+P`), custom keybinds, and opt-in crash minidumps.
+</div>
 
 ---
 
-## Quick Controls
+## <img src="docs/images/ico-download.svg" width="24" height="24" align="absmiddle" alt="Download"> Do You Need to Download `libmpv` Separately?
 
-| Action | Shortcut / Input |
-|---|---|
-| Open File / Network URL | `Ctrl+O` / `Ctrl+U` |
-| Play / Pause / Stop | `Space` (or Middle-click) / `S` |
-| Seek (`±5s` / `±30s`) | `Left` / `Right` (`Shift+Left` / `Shift+Right`) |
-| Frame Step | `.` / `,` |
-| Volume / Scroll Wheel | Drag volume meter or scroll wheel over stage |
-| Fullscreen / Theater / PiP | `F` or `F11` (or Double-click) / `T` / `P` |
-| Toggle / Resize Sidebar | `H` / Drag left splitter edge of sidebar |
-| Speed / Aspect Ratio / Subtitles | `[` or `]` / `A` / `C` |
-| Screenshot / Bookmarks / Command Palette | `F12` / `Ctrl+B` / `Ctrl+P` |
+**No — if you download the Release ZIP, everything works out of the box.**
 
-See [User Guide](docs/USER_GUIDE.md) for the complete control reference.
+<img src="docs/images/distribution-diagram.svg" alt="Portable Release vs Git Clone Build Comparison" width="100%">
+
+* **End Users (Download Release ZIP):** `AuroraPlayer-0.2.0-win64-portable.zip` already bundles `AuroraPlayer.exe`, `libmpv-2.dll`, every FFmpeg library and CLI tool (`avcodec-63.dll`, `avformat-63.dll`, `avfilter-12.dll`, `avdevice-63.dll`, `avutil-61.dll`, `swresample-7.dll`, `swscale-10.dll`, `ffmpeg.exe`, `ffprobe.exe`), `yt-dlp.exe`, and GLSL shaders. Extract and run directly—nothing else to install.
+* **Developers (`git clone` Source Build):** Git tracks all C++20 source files, SDK headers, and `.lib` import libraries, while large runtime binaries (`avcodec-63.dll` at `104.46 MB` exceeds GitHub's `100 MB` file limit) are shipped via Releases. Simply copy those runtime files from the Release ZIP into `external/` before compiling.
+
+Settings, logs, media library database (`library.db`), thumbnails, and profiles are stored cleanly under `%APPDATA%\AuroraPlayer`.
 
 ---
 
-## Building from Source (Windows x64)
+## <img src="docs/images/ico-play.svg" width="24" height="24" align="absmiddle" alt="Interface Preview"> Interface Showcase
 
-### Prerequisites
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/images/preview-video.png" alt="Aurora Player Video Playback Interface" width="100%"><br>
+      <strong>VIDEO STAGE // DIRECT3D 11 + SIDEBAR DRAWER</strong><br>
+      <sub>Chunky 3px black borders, metadata tags, timeline scrubber, control deck, and live thumbnails</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/images/preview-audio.png" alt="Aurora Player Rotating Audio Stage Interface" width="100%"><br>
+      <strong>AUDIO STAGE // ROTATING COVER-ART &amp; DISC VIEW</strong><br>
+      <sub>Dedicated rotating platter &amp; geometric disc fallback with live track metadata card</sub>
+    </td>
+  </tr>
+</table>
 
-- Windows 10 or Windows 11 (x64)
-- Visual Studio 2022 or newer with **Desktop development with C++** and Windows 10/11 SDK
-- CMake 3.24+ and Ninja
+---
 
-### Runtime Dependencies Note
+## <img src="docs/images/ico-audio.svg" width="24" height="24" align="absmiddle" alt="Features"> Core Capabilities
 
-The repository tracks C++ sources, SDK headers, and `.lib` import libraries under `external/libmpv/` and `external/ffmpeg/`. Large runtime binaries (`avcodec-63.dll` at ~104 MB, `avformat-63.dll`, `avfilter-12.dll`, `libmpv-2.dll`, `ffmpeg.exe`, `ffprobe.exe`, `yt-dlp.exe`) exceed GitHub's 100 MB single-file limit and are distributed in the **GitHub Release portable archive** rather than committed directly to Git.
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3><img src="docs/images/ico-play.svg" width="20" height="20" align="absmiddle" alt=""> Video &amp; Neo-Brutalist Shell</h3>
+      <ul>
+        <li><strong>Hardware-Accelerated Rendering:</strong> <code>libmpv</code> + Direct3D 11 swap chain with <code>auto-safe</code>, <code>d3d11va</code>, <code>dxva2</code>, and software fallback.</li>
+        <li><strong>Layout Modes:</strong> Theater Mode (<code>T</code>), draggable &amp; resizable Picture-in-Picture (<code>P</code>), collapsible resizable Queue/Chapters/Library sidebar (<code>H</code>), and aspect-preserving auto-hide Fullscreen controls (<code>F</code> / <code>F11</code>).</li>
+        <li><strong>Color &amp; Shaders:</strong> Aspect-ratio presets (<code>A</code>), rotation, deinterlacing, HDR tone-mapping, <code>spline36</code> scaling, brightness/contrast/hue/gamma, and custom GLSL hook shaders (<code>assets/shaders/</code>).</li>
+      </ul>
+    </td>
+    <td width="50%" valign="top">
+      <h3><img src="docs/images/ico-audio.svg" width="20" height="20" align="absmiddle" alt=""> Audio &amp; Dedicated Audio Stage</h3>
+      <ul>
+        <li><strong>Source-True Output:</strong> Unaltered channel mapping (<code>audio-channels=auto</code>, <code>audio-normalize-downmix=no</code>) plus up to <code>200%</code> Volume Boost and mouse scroll-wheel volume.</li>
+        <li><strong>Rotating Audio Stage:</strong> Smooth circular cover-art / Neo-Brutalist geometric disc interface across all audio formats (<code>.mp3</code>, <code>.flac</code>, <code>.wav</code>, <code>.ogg</code>, <code>.opus</code>, <code>.aac</code>, <code>.m4a</code>, and more).</li>
+        <li><strong>DSP &amp; Devices:</strong> 10-band equalizer (<code>lavfi</code>), L/R balance, live audio delay, WASAPI output device picker, passthrough codecs, and ReplayGain.</li>
+      </ul>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3><img src="docs/images/ico-link.svg" width="20" height="20" align="absmiddle" alt=""> Universal URLs &amp; Streaming</h3>
+      <ul>
+        <li><strong>Web Pages &amp; Playlists:</strong> Open links via <code>Ctrl+U</code>, <code>+URL</code>, CLI, or drag-and-drop (<code>youtube.com</code>, <code>youtu.be</code>, Twitch, Vimeo, SoundCloud, etc.) with bundled <code>yt-dlp.exe</code>.</li>
+        <li><strong>Split DASH Sync:</strong> Automatically binds separate high-bitrate video and audio streams with exact HTTP headers, JS runtime detection, and remote cover art.</li>
+        <li><strong>Direct Protocols:</strong> Instant native playback for <code>HTTP/HTTPS</code>, <code>HLS .m3u8</code>, <code>MPEG-DASH .mpd</code>, <code>RTSP</code>, <code>RTMP</code>, <code>UDP</code>, <code>TCP</code>, <code>SRT</code>, plus <code>Content-Type</code> sniffing and Windows Credential Manager auth.</li>
+      </ul>
+    </td>
+    <td width="50%" valign="top">
+      <h3><img src="docs/images/ico-sliders.svg" width="20" height="20" align="absmiddle" alt=""> Subtitles, Library &amp; Tools</h3>
+      <ul>
+        <li><strong>Custom Popups:</strong> Neo-Brutalist Speed slider + custom input popup, and Subtitles &amp; Styling popup (<code>CC</code>) with font, color, border, position, delay, and fuzzy auto-discovery.</li>
+        <li><strong>SQLite Media Library:</strong> Background folder scanner, thumbnails, Continue Watching, History, Favorites, Bookmarks (<code>Ctrl+B</code>), and M3U/M3U8/PLS import/export.</li>
+        <li><strong>Utilities &amp; OS Polish:</strong> FFmpeg remux/convert, audio extraction, desktop capture, 3x3 PNG contact sheets, snapshots (<code>F12</code>), Command Palette (<code>Ctrl+P</code>), single-instance handoff, and taskbar progress.</li>
+      </ul>
+    </td>
+  </tr>
+</table>
 
-To build and run locally from a fresh clone:
+---
 
-1. Download the latest portable archive from [Releases](../../releases) and copy:
+## <img src="docs/images/ico-keyboard.svg" width="24" height="24" align="absmiddle" alt="Controls"> Controls Quick Reference
+
+| Action | Shortcut / Input | Action | Shortcut / Input |
+|---|---|---|---|
+| **Open File / URL** | `Ctrl+O` / `Ctrl+U` | **Fullscreen** | `F`, `F11`, or Double-click |
+| **Play / Pause** | `Space` or Middle-click | **Theater Mode** | `T` |
+| **Stop** | `S` | **Picture-in-Picture** | `P` |
+| **Seek ±5s / ±30s** | `Left`/`Right` (`Shift+` for ±30s) | **Toggle Side Drawer** | `H` (drag left edge to resize) |
+| **Frame Step** | `.` / `,` | **Cycle Aspect Ratio** | `A` |
+| **Speed Step / Custom** | `[` / `]` or click `1X` | **Toggle Subtitles / Styling** | `C` or click `CC` |
+| **A-B Repeat / Repeat / Shuffle** | `L` / `R` / `Ctrl+H` | **Snapshot / Bookmarks** | `F12` / `Ctrl+B` |
+| **Volume Control** | Drag meter or Scroll Wheel | **Command Palette** | `Ctrl+P` |
+
+Full details in [User Guide](docs/USER_GUIDE.md).
+
+---
+
+## <img src="docs/images/ico-build.svg" width="24" height="24" align="absmiddle" alt="Build"> Building from Source (Windows x64)
+
+**Requirements:** Windows 10/11 (x64), Visual Studio 2022+ (**Desktop development with C++** + Windows 10/11 SDK), CMake 3.24+, and Ninja.
+
+1. Download the latest `AuroraPlayer-*-win64-portable.zip` from [Releases](https://github.com/hazlived/aurora/releases/latest) and copy:
    - `*.dll` into `external/libmpv/bin/`
-   - `ffmpeg.exe` & `ffprobe.exe` into `external/ffmpeg/bin/`
-   - `yt-dlp.exe` into `external/yt-dlp/` *(optional — Aurora also auto-downloads `yt-dlp.exe` on first web URL playback if absent)*
+   - `ffmpeg.exe` &amp; `ffprobe.exe` into `external/ffmpeg/bin/`
+   - `yt-dlp.exe` into `external/yt-dlp/` *(optional; Aurora also downloads it into `%LOCALAPPDATA%\AuroraPlayer\tools\` on demand)*
 2. Build, test, and package:
 
 ```powershell
@@ -70,34 +124,26 @@ To build and run locally from a fresh clone:
 .\scripts\package.ps1 -Configuration Release
 ```
 
-Or launch directly after building:
-
-```powershell
-.\build\windows-msvc-release\AuroraPlayer.exe
-```
+Launch directly from `.\build\windows-msvc-release\AuroraPlayer.exe`.
 
 ---
 
-## Project Layout
+## <img src="docs/images/ico-folder.svg" width="24" height="24" align="absmiddle" alt="Structure"> Repository Layout &amp; Docs
 
 ```text
 aurora/
-├── assets/          # App icon and sample mpv GLSL shaders
-├── docs/            # Architecture, building, licensing, testing, and user guide
-├── external/        # Bundled libmpv & FFmpeg SDK headers and import libs
-├── packaging/       # Portable README and Inno Setup installer script
-├── scripts/         # PowerShell build, test, smoke-playback, and packaging scripts
-├── src/             # C++20 Win32 / D3D11 / libmpv / FFmpeg / SQLite implementation
-└── tests/           # C++ unit/integration tests, fixtures, and HTTP/HLS test harness
+├── assets/          # Application icon and sample mpv GLSL hook shaders
+├── docs/            # Architecture, building, licensing, testing, screenshots, and user guide
+├── external/        # Bundled libmpv & FFmpeg SDK headers and .lib import libraries
+├── packaging/       # Portable README and Inno Setup installer definition
+├── scripts/         # PowerShell build, CTest, smoke-playback, and packaging scripts
+├── src/             # C++20 Win32 / Direct3D 11 / libmpv / FFmpeg / SQLite codebase
+└── tests/           # Unit/integration tests, media fixtures, and HTTP/HLS streaming tests
 ```
-
----
-
-## Documentation & Notices
 
 - [Architecture Overview](docs/ARCHITECTURE.md)
 - [Building on Windows](docs/BUILDING.md)
 - [User Guide](docs/USER_GUIDE.md)
-- [Testing & Verification](docs/TESTING.md)
-- [Licensing & Third-Party Notices](docs/LICENSING.md) | [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)
+- [Testing &amp; Verification](docs/TESTING.md)
+- [Licensing &amp; Third-Party Notices](docs/LICENSING.md) | [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)
 - [Changelog](CHANGELOG.md) | [Release Notes](RELEASE_NOTES.md)
