@@ -40,6 +40,7 @@ constexpr int ControlFooter = 2006, ControlTime = 2007;
 constexpr UINT TimerPlayback = 1;
 constexpr UINT TimerVinyl = 2;
 constexpr UINT TimerResizeFlush = 3;
+constexpr UINT TimerUiAnim = 4;
 constexpr UINT TrayCallbackMessage = WM_APP + 10;
 constexpr UINT TrayIconId = 1;
 constexpr wchar_t PlayerClass[] = L"AuroraPlayerMainWindow";
@@ -157,6 +158,8 @@ MainWindow::~MainWindow() {
         DestroyWindow(vinylSurface_);
         vinylSurface_ = nullptr;
     }
+    releaseVinylBgCache();
+    releaseHoverBackBuffer();
     releaseVinylBackBuffer();
     releaseBackBuffer();
     if (fontTitle_) DeleteObject(fontTitle_);
@@ -247,6 +250,107 @@ void MainWindow::releaseVinylBackBuffer() {
     vinylBufH_ = 0;
 }
 
+void MainWindow::ensureVinylBgCache(int width, int height, int maxR, bool wideLayout) {
+    if (width <= 0 || height <= 0) return;
+    if (vinylBgDc_ && vinylBgW_ == width && vinylBgH_ == height &&
+        vinylBgMaxR_ == maxR && vinylBgWide_ == wideLayout &&
+        vinylBgDpi_ == dpi_ && vinylBgTheme_ == settings_.theme) {
+        return;
+    }
+    releaseVinylBgCache();
+    HDC screen = GetDC(surface_ ? surface_ : window_);
+    vinylBgDc_ = CreateCompatibleDC(screen);
+    vinylBgBmp_ = CreateCompatibleBitmap(screen, width, height);
+    if (vinylBgBmp_) vinylBgOldBmp_ = SelectObject(vinylBgDc_, vinylBgBmp_);
+    ReleaseDC(surface_ ? surface_ : window_, screen);
+
+    const ThemePalette& pal = getThemePalette(settings_.theme);
+    const int border = dpiScale(3);
+    fillSolidRect(vinylBgDc_, {0, 0, width, height}, RGB(16, 16, 18));
+    const int gridStep = dpiScale(36);
+    for (int gx = 0; gx < width; gx += gridStep) {
+        fillSolidRect(vinylBgDc_, {gx, 0, gx + 1, height}, RGB(28, 28, 32));
+    }
+    for (int gy = 0; gy < height; gy += gridStep) {
+        fillSolidRect(vinylBgDc_, {0, gy, width, gy + 1}, RGB(28, 28, 32));
+    }
+
+    const int diskAreaW = wideLayout ? (width * 52) / 100 : width;
+    const int cx = diskAreaW / 2;
+    const int cy = height / 2;
+    const int sleevePad = dpiScale(12);
+    RECT platterBox{cx - maxR - sleevePad, cy - maxR - sleevePad, cx + maxR + sleevePad, cy + maxR + sleevePad};
+    drawBrutalBox(vinylBgDc_, platterBox, RGB(34, 34, 38), pal.accentDeep, border, RGB(0, 0, 0), dpiScale(6));
+
+    // Pre-draw static outer dark disc and concentric grooves so per-frame updates only touch the rotating label + specular sheen
+    const int outerDia = maxR * 2;
+    HBRUSH discBrush = CreateSolidBrush(RGB(16, 16, 18));
+    HPEN rimPen = CreatePen(PS_SOLID, std::max<int>(2, dpiScale(3)), RGB(0, 0, 0));
+    HGDIOBJ oldB = SelectObject(vinylBgDc_, discBrush);
+    HGDIOBJ oldP = SelectObject(vinylBgDc_, rimPen);
+    Ellipse(vinylBgDc_, cx - maxR, cy - maxR, cx + maxR, cy + maxR);
+    SelectObject(vinylBgDc_, GetStockObject(HOLLOW_BRUSH));
+    HPEN groovePen = CreatePen(PS_SOLID, 1, RGB(34, 34, 38));
+    SelectObject(vinylBgDc_, groovePen);
+    const int ringStep = std::max<int>(4, dpiScale(5));
+    for (int r = static_cast<int>(maxR * 0.56f); r < maxR - dpiScale(4); r += ringStep) {
+        Ellipse(vinylBgDc_, cx - r, cy - r, cx + r, cy + r);
+    }
+    SelectObject(vinylBgDc_, oldP);
+    SelectObject(vinylBgDc_, oldB);
+    DeleteObject(groovePen);
+    DeleteObject(rimPen);
+    DeleteObject(discBrush);
+    (void)outerDia;
+
+    vinylBgW_ = width;
+    vinylBgH_ = height;
+    vinylBgMaxR_ = maxR;
+    vinylBgWide_ = wideLayout;
+    vinylBgDpi_ = dpi_;
+    vinylBgTheme_ = settings_.theme;
+}
+
+void MainWindow::releaseVinylBgCache() {
+    if (vinylBgDc_) {
+        if (vinylBgOldBmp_) SelectObject(vinylBgDc_, vinylBgOldBmp_);
+        if (vinylBgBmp_) DeleteObject(vinylBgBmp_);
+        DeleteDC(vinylBgDc_);
+    }
+    vinylBgDc_ = nullptr;
+    vinylBgBmp_ = nullptr;
+    vinylBgOldBmp_ = nullptr;
+    vinylBgW_ = 0;
+    vinylBgH_ = 0;
+    vinylBgMaxR_ = 0;
+}
+
+void MainWindow::ensureHoverBackBuffer(int width, int height) {
+    if (width <= 0 || height <= 0) return;
+    if (hvMemDc_ && hvBufW_ == width && hvBufH_ == height) return;
+    releaseHoverBackBuffer();
+    HDC screen = GetDC(window_);
+    hvMemDc_ = CreateCompatibleDC(screen);
+    hvMemBmp_ = CreateCompatibleBitmap(screen, width, height);
+    if (hvMemBmp_) hvOldBmp_ = SelectObject(hvMemDc_, hvMemBmp_);
+    ReleaseDC(window_, screen);
+    hvBufW_ = width;
+    hvBufH_ = height;
+}
+
+void MainWindow::releaseHoverBackBuffer() {
+    if (hvMemDc_) {
+        if (hvOldBmp_) SelectObject(hvMemDc_, hvOldBmp_);
+        if (hvMemBmp_) DeleteObject(hvMemBmp_);
+        DeleteDC(hvMemDc_);
+    }
+    hvMemDc_ = nullptr;
+    hvMemBmp_ = nullptr;
+    hvOldBmp_ = nullptr;
+    hvBufW_ = 0;
+    hvBufH_ = 0;
+}
+
 LRESULT CALLBACK MainWindow::pipOverlayProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
     auto* self = reinterpret_cast<MainWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     if (message == WM_NCCREATE) {
@@ -286,6 +390,9 @@ LRESULT CALLBACK MainWindow::pipOverlayProc(HWND hwnd, UINT message, WPARAM wPar
         }
         return 0;
     }
+    case WM_MOUSEWHEEL:
+        SendMessageW(self->window_, WM_MOUSEWHEEL, wParam, lParam);
+        return 0;
     case WM_PAINT: {
         PAINTSTRUCT ps{};
         HDC dc = BeginPaint(hwnd, &ps);
@@ -309,6 +416,7 @@ void MainWindow::syncPipOverlayWindow() {
     if (!pipOverlayWnd_ || !window_) return;
     if (!pipMode_ || !pipControlsVisible_ || !IsWindowVisible(window_)) {
         if (IsWindowVisible(pipOverlayWnd_)) ShowWindow(pipOverlayWnd_, SW_HIDE);
+        lastPipRect_ = {};
         return;
     }
     RECT wr{};
@@ -320,15 +428,21 @@ void MainWindow::syncPipOverlayWindow() {
     const int y = wr.top + pad;
     pipPlayRect_ = {dpiScale(3), dpiScale(3), dpiScale(42), barH - dpiScale(3)};
     pipMaxRect_ = {dpiScale(45), dpiScale(3), barW - dpiScale(3), barH - dpiScale(3)};
-    SetWindowPos(pipOverlayWnd_, HWND_TOPMOST, x, y, barW, barH, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    RECT target{x, y, x + barW, y + barH};
+    if (!IsWindowVisible(pipOverlayWnd_) || !EqualRect(&target, &lastPipRect_)) {
+        lastPipRect_ = target;
+        SetWindowPos(pipOverlayWnd_, HWND_TOPMOST, x, y, barW, barH, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
     InvalidateRect(pipOverlayWnd_, nullptr, FALSE);
 }
 
 void MainWindow::showPipOverlayControls() {
     if (!pipMode_) return;
     lastPipHoverTick_ = GetTickCount64();
-    pipControlsVisible_ = true;
-    syncPipOverlayWindow();
+    if (!pipControlsVisible_) {
+        pipControlsVisible_ = true;
+        syncPipOverlayWindow();
+    }
 }
 
 void MainWindow::onCursorActivity(POINT screenPt, bool fromChildSurface) {
@@ -356,20 +470,22 @@ LRESULT CALLBACK MainWindow::hoverPreviewProc(HWND hwnd, UINT message, WPARAM wP
     }
     if (!self) return DefWindowProcW(hwnd, message, wParam, lParam);
     if (message == WM_ERASEBKGND) return 1;
+    if (message == WM_MOUSEWHEEL) {
+        SendMessageW(self->window_, WM_MOUSEWHEEL, wParam, lParam);
+        return 0;
+    }
     if (message == WM_PAINT) {
         PAINTSTRUCT ps{};
         HDC dc = BeginPaint(hwnd, &ps);
         RECT cr{};
         GetClientRect(hwnd, &cr);
-        HDC mem = CreateCompatibleDC(dc);
-        HBITMAP bmp = CreateCompatibleBitmap(dc, cr.right, cr.bottom);
-        HGDIOBJ old = SelectObject(mem, bmp);
-        fillSolidRect(mem, cr, RGB(0, 0, 0));
-        self->paintHoverPreviewBox(mem, cr);
-        BitBlt(dc, 0, 0, cr.right, cr.bottom, mem, 0, 0, SRCCOPY);
-        SelectObject(mem, old);
-        DeleteObject(bmp);
-        DeleteDC(mem);
+        self->ensureHoverBackBuffer(cr.right, cr.bottom);
+        if (self->hvMemDc_) {
+            const ThemePalette& pal = getThemePalette(self->settings_.theme);
+            fillSolidRect(self->hvMemDc_, cr, pal.background);
+            self->paintHoverPreviewBox(self->hvMemDc_, cr);
+            BitBlt(dc, 0, 0, cr.right, cr.bottom, self->hvMemDc_, 0, 0, SRCCOPY);
+        }
         EndPaint(hwnd, &ps);
         return 0;
     }
@@ -513,7 +629,8 @@ void MainWindow::syncFullscreenOverlayWindow() {
     if (!fullscreenOverlayWnd_ || !window_) return;
     if (!fullscreen_ || !fullscreenControlsVisible_ || !IsWindowVisible(window_)) {
         if (IsWindowVisible(fullscreenOverlayWnd_)) ShowWindow(fullscreenOverlayWnd_, SW_HIDE);
-        if (hoverPreviewWnd_ && IsWindowVisible(hoverPreviewWnd_)) ShowWindow(hoverPreviewWnd_, SW_HIDE);
+        lastFsOverlayRect_ = {};
+        syncHoverPreviewWindow();
         return;
     }
     RECT wr{};
@@ -523,20 +640,152 @@ void MainWindow::syncFullscreenOverlayWindow() {
     const int ovH = dpiScale(116);
     const int x = wr.left + pad;
     const int y = wr.bottom - ovH - pad;
-    SetWindowPos(fullscreenOverlayWnd_, HWND_TOPMOST, x, y, ovW, ovH, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    RECT target{x, y, x + ovW, y + ovH};
+    if (!IsWindowVisible(fullscreenOverlayWnd_) || !EqualRect(&target, &lastFsOverlayRect_)) {
+        lastFsOverlayRect_ = target;
+        SetWindowPos(fullscreenOverlayWnd_, HWND_TOPMOST, x, y, ovW, ovH, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
     InvalidateRect(fullscreenOverlayWnd_, nullptr, FALSE);
+    syncHoverPreviewWindow();
+}
 
-    if (hoverPreviewWnd_) {
-        if ((mouseInsideTimeline_ || seekDragging_) && cachedDurationSec_ > 0.0 && hoverSeconds_ >= 0.0) {
-            const int prevW = dpiScale(196);
-            const int prevH = dpiScale(132);
-            const int px = std::clamp<int>(x + static_cast<int>(hoverPt_.x) - prevW / 2, x, (std::max)(x, x + ovW - prevW));
-            const int py = y - prevH - dpiScale(6);
-            SetWindowPos(hoverPreviewWnd_, HWND_TOPMOST, px, py, prevW, prevH, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-            InvalidateRect(hoverPreviewWnd_, nullptr, FALSE);
-        } else if (IsWindowVisible(hoverPreviewWnd_)) {
-            ShowWindow(hoverPreviewWnd_, SW_HIDE);
+void MainWindow::syncHoverPreviewWindow() {
+    if (!hoverPreviewWnd_ || !window_) return;
+    const bool wantVisible = !pipMode_ && !activeResizeDrag_ && !drawerResizing_ &&
+        (!fullscreen_ || fullscreenControlsVisible_) &&
+        IsWindowVisible(window_) &&
+        (mouseInsideTimeline_ || seekDragging_) &&
+        cachedDurationSec_ > 0.0 && hoverSeconds_ >= 0.0;
+
+    if (!wantVisible) {
+        if (IsWindowVisible(hoverPreviewWnd_)) ShowWindow(hoverPreviewWnd_, SW_HIDE);
+        lastHoverRect_ = {};
+        hoverRevealAnim_ = 0.0;
+        return;
+    }
+
+    const int prevW = dpiScale(196);
+    const int prevH = dpiScale(132);
+    const double ease = 1.0 - (1.0 - hoverRevealAnim_) * (1.0 - hoverRevealAnim_) * (1.0 - hoverRevealAnim_);
+    const int slideY = static_cast<int>(std::lround(dpiScale(6) * (1.0 - ease)));
+
+    int px = 0, py = 0;
+    if (fullscreen_ && fullscreenOverlayWnd_) {
+        RECT wr{};
+        GetWindowRect(fullscreenOverlayWnd_, &wr);
+        const int ovW = wr.right - wr.left;
+        px = std::clamp<int>(wr.left + static_cast<int>(hoverPt_.x) - prevW / 2, wr.left, (std::max)(static_cast<int>(wr.left), static_cast<int>(wr.left) + ovW - prevW));
+        py = wr.top - prevH - dpiScale(6) + slideY;
+    } else {
+        POINT tl{timelineCardRect_.left, timelineCardRect_.top};
+        POINT tr{timelineCardRect_.right, timelineCardRect_.top};
+        ClientToScreen(window_, &tl);
+        ClientToScreen(window_, &tr);
+        POINT hp{hoverPt_.x, timelineCardRect_.top};
+        ClientToScreen(window_, &hp);
+        px = std::clamp<int>(hp.x - prevW / 2, tl.x, (std::max)(static_cast<int>(tl.x), static_cast<int>(tr.x) - prevW));
+        py = tl.y - prevH - dpiScale(8) + slideY;
+    }
+
+    RECT target{px, py, px + prevW, py + prevH};
+    if (!IsWindowVisible(hoverPreviewWnd_) || !EqualRect(&target, &lastHoverRect_)) {
+        lastHoverRect_ = target;
+        SetWindowPos(hoverPreviewWnd_, HWND_TOPMOST, px, py, prevW, prevH, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
+    InvalidateRect(hoverPreviewWnd_, nullptr, FALSE);
+}
+
+int MainWindow::drawerMaxRows() const {
+    const int rowH = dpiScale(52);
+    const int rowGap = dpiScale(6);
+    const int h = drawerListRect_.bottom - drawerListRect_.top;
+    return std::max<int>(1, h / (rowH + rowGap));
+}
+
+void MainWindow::ensureUiAnimTimer() {
+    if (!window_ || uiAnimTimerActive_) return;
+    SetTimer(window_, TimerUiAnim, 16, nullptr);
+    uiAnimTimerActive_ = true;
+}
+
+void MainWindow::stepUiAnimations() {
+    bool keepAlive = false;
+    bool needMainRepaint = false;
+    bool needVinylRepaint = false;
+    bool needHoverUpdate = false;
+
+    // 1. Resolving / Loading / Buffering titlebar sweep
+    const PlaybackState st = playback_ ? playback_->state() : PlaybackState::Idle;
+    const bool loadingActive = (st == PlaybackState::Loading || st == PlaybackState::Buffering ||
+                                statusText_ == L"Resolving URL...");
+    if (loadingActive) {
+        loadingSweepStep_ = (loadingSweepStep_ + 1) % 60;
+        needMainRepaint = true;
+        keepAlive = true;
+    }
+
+    // 2. Smooth Audio Stage platter rotation inertia, tonearm sweep, and reactive bars
+    if (!currentHasVideo_ && st != PlaybackState::Idle) {
+        const bool isPlaying = (st == PlaybackState::Playing);
+        const double targetSpin = isPlaying ? 0.028 : 0.0;
+        const double targetArm = isPlaying ? 1.0 : 0.0;
+        vinylSpinSpeed_ += (targetSpin - vinylSpinSpeed_) * (isPlaying ? 0.14 : 0.10);
+        tonearmBlend_ += (targetArm - tonearmBlend_) * 0.20;
+        if (std::abs(targetSpin - vinylSpinSpeed_) < 0.0004) vinylSpinSpeed_ = targetSpin;
+        if (std::abs(targetArm - tonearmBlend_) < 0.005) tonearmBlend_ = targetArm;
+
+        if (vinylSpinSpeed_ > 0.0002 || std::abs(targetArm - tonearmBlend_) > 0.001) {
+            vinylAngleRad_ += vinylSpinSpeed_;
+            if (vinylAngleRad_ > 6.283185307179586) vinylAngleRad_ -= 6.283185307179586;
+            needVinylRepaint = true;
+            keepAlive = true;
         }
+    }
+
+    // 3. Gliding timeline progress after seeks/jumps
+    if (seekDragging_) {
+        visualPositionSec_ = cachedPositionSec_;
+    } else if (cachedDurationSec_ > 0.0 && std::abs(cachedPositionSec_ - visualPositionSec_) > 0.02) {
+        const double diff = cachedPositionSec_ - visualPositionSec_;
+        if (std::abs(diff) > 2.5) {
+            visualPositionSec_ += diff * 0.35;
+            needMainRepaint = true;
+            keepAlive = true;
+        } else {
+            visualPositionSec_ = cachedPositionSec_;
+        }
+    }
+
+    // 4. Timeline track hover thicken animation
+    const double targetTlHover = (mouseInsideTimeline_ || seekDragging_) ? 1.0 : 0.0;
+    if (std::abs(targetTlHover - timelineHoverAnim_) > 0.01) {
+        timelineHoverAnim_ += (targetTlHover - timelineHoverAnim_) * 0.28;
+        if (std::abs(targetTlHover - timelineHoverAnim_) < 0.02) timelineHoverAnim_ = targetTlHover;
+        needMainRepaint = true;
+        keepAlive = true;
+    }
+
+    // 5. Hover preview slide-up pop-in
+    if ((mouseInsideTimeline_ || seekDragging_) && cachedDurationSec_ > 0.0 && hoverSeconds_ >= 0.0) {
+        if (hoverRevealAnim_ < 0.99) {
+            hoverRevealAnim_ = (std::min)(1.0, hoverRevealAnim_ + 0.18);
+            needHoverUpdate = true;
+            keepAlive = true;
+        }
+    }
+
+    if (needVinylRepaint && vinylSurface_ && IsWindowVisible(vinylSurface_)) {
+        InvalidateRect(vinylSurface_, nullptr, FALSE);
+    }
+    if (needHoverUpdate) {
+        syncHoverPreviewWindow();
+    }
+    if (needMainRepaint) {
+        requestUiRepaint();
+    }
+    if (!keepAlive && uiAnimTimerActive_) {
+        KillTimer(window_, TimerUiAnim);
+        uiAnimTimerActive_ = false;
     }
 }
 
@@ -633,7 +882,7 @@ bool MainWindow::create() {
     if (!surface_ || !statusBridge_ || !timeBridge_) return false;
 
     SetWindowSubclass(surface_, videoWindowProc, 1, reinterpret_cast<DWORD_PTR>(this));
-    SetTimer(window_, TimerPlayback, 200, nullptr);
+    SetTimer(window_, TimerPlayback, 60, nullptr);
 
     const auto dbRes = database_.open();
     if (!dbRes.succeeded()) {
@@ -1009,12 +1258,12 @@ void MainWindow::paintAll(HDC targetDc, int width, int height) {
                      pressedZone_ == HitToolbarTools, hoveredZone_ == HitToolbarTools);
     const bool drawerActuallyShown = (drawerRect_.right > drawerRect_.left);
     drawBrutalButton(memDc_, tbSidebarRect_, drawerActuallyShown ? L"SIDE ON" : L"SIDEBAR", fontSmallMono_,
-                     drawerActuallyShown ? pal.lime : pal.panel, RGB(0, 0, 0), pal.border, dpiScale(2), dpiScale(2),
+                     drawerActuallyShown ? pal.lime : pal.panel, drawerActuallyShown ? RGB(0, 0, 0) : pal.text, pal.border, dpiScale(2), dpiScale(2),
                      pressedZone_ == HitToolbarSidebar, hoveredZone_ == HitToolbarSidebar);
     drawBrutalButton(memDc_, openBtnRect_, L"OPEN", fontSmallMono_, pal.accent, RGB(255, 255, 255), pal.border, dpiScale(2), dpiScale(2),
                      pressedZone_ == HitOpenBtn, hoveredZone_ == HitOpenBtn);
 
-    // Filename + metadata badges inside titleTextRect_
+    // Filename + metadata badges / loading sweep inside titleTextRect_
     if (titleTextRect_.right > titleTextRect_.left) {
         SetBkMode(memDc_, TRANSPARENT);
         SetTextColor(memDc_, pal.text);
@@ -1029,17 +1278,33 @@ void MainWindow::paintAll(HDC targetDc, int width, int height) {
 
         int bx = fnRect.left + (std::min)(static_cast<int>(fnSize.cx), maxFnW) + dpiScale(10);
         SelectObject(memDc_, fontSmallMono_);
-        for (size_t i = 0; i < metaBadges_.size(); ++i) {
-            SIZE bs{};
-            GetTextExtentPoint32W(memDc_, metaBadges_[i].c_str(), static_cast<int>(metaBadges_[i].size()), &bs);
-            const int bw = bs.cx + dpiScale(10);
-            if (bx + bw > titleTextRect_.right) break;
-            RECT br{bx, titleTextRect_.top + dpiScale(5), bx + bw, titleTextRect_.bottom - dpiScale(5)};
-            const COLORREF bFill = (i == 0) ? pal.accentDeep : ((i == 1) ? pal.lime : pal.panel);
-            drawBrutalBox(memDc_, br, bFill, pal.border, dpiScale(2), pal.shadow, 0);
-            SetTextColor(memDc_, RGB(0, 0, 0));
-            DrawTextW(memDc_, metaBadges_[i].c_str(), -1, &br, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-            bx += bw + dpiScale(5);
+        const PlaybackState curSt = playback_ ? playback_->state() : PlaybackState::Idle;
+        const bool isBusyLoad = (curSt == PlaybackState::Loading || curSt == PlaybackState::Buffering ||
+                                 statusText_ == L"Resolving URL...");
+        if (isBusyLoad && bx + dpiScale(120) <= titleTextRect_.right) {
+            const int barW = dpiScale(116);
+            RECT trackR{bx, titleTextRect_.top + dpiScale(6), bx + barW, titleTextRect_.bottom - dpiScale(6)};
+            drawBrutalBox(memDc_, trackR, pal.panel, pal.border, dpiScale(2), pal.shadow, 0);
+            const int innerW = barW - dpiScale(4);
+            const int segW = dpiScale(34);
+            const double cyc = static_cast<double>(loadingSweepStep_) / 59.0;
+            const double pingPong = (cyc <= 0.5) ? (cyc * 2.0) : ((1.0 - cyc) * 2.0);
+            const int segX = trackR.left + dpiScale(2) + static_cast<int>(std::lround((innerW - segW) * pingPong));
+            fillSolidRect(memDc_, {segX, trackR.top + dpiScale(2), segX + segW, trackR.bottom - dpiScale(2)},
+                          statusText_ == L"Resolving URL..." ? pal.accent : pal.lime);
+        } else {
+            for (size_t i = 0; i < metaBadges_.size(); ++i) {
+                SIZE bs{};
+                GetTextExtentPoint32W(memDc_, metaBadges_[i].c_str(), static_cast<int>(metaBadges_[i].size()), &bs);
+                const int bw = bs.cx + dpiScale(10);
+                if (bx + bw > titleTextRect_.right) break;
+                RECT br{bx, titleTextRect_.top + dpiScale(5), bx + bw, titleTextRect_.bottom - dpiScale(5)};
+                const COLORREF bFill = (i == 0) ? pal.accentDeep : ((i == 1) ? pal.lime : pal.panel);
+                drawBrutalBox(memDc_, br, bFill, pal.border, dpiScale(2), pal.shadow, 0);
+                SetTextColor(memDc_, (i == 0 || i == 1) ? RGB(0, 0, 0) : pal.text);
+                DrawTextW(memDc_, metaBadges_[i].c_str(), -1, &br, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                bx += bw + dpiScale(5);
+            }
         }
         SelectObject(memDc_, oldF);
     }
@@ -1047,7 +1312,7 @@ void MainWindow::paintAll(HDC targetDc, int width, int height) {
     drawBrutalButton(memDc_, minBtnRect_, L"_", fontButton_, pal.panel, pal.text, pal.border, border, dpiScale(2),
                      pressedZone_ == HitMinBtn, hoveredZone_ == HitMinBtn);
     drawBrutalButton(memDc_, theaterBtnRect_, theaterMode_ ? L"><" : L"[]", fontButton_,
-                     theaterMode_ ? pal.accentDeep : pal.panel, RGB(0, 0, 0), pal.border, border, dpiScale(2),
+                     theaterMode_ ? pal.accentDeep : pal.panel, theaterMode_ ? RGB(0, 0, 0) : pal.text, pal.border, border, dpiScale(2),
                      pressedZone_ == HitTheaterBtn, hoveredZone_ == HitTheaterBtn);
     drawBrutalButton(memDc_, closeBtnRect_, L"X", fontButton_, pal.danger, RGB(255, 255, 255), pal.border, border, dpiScale(2),
                      pressedZone_ == HitCloseBtn, hoveredZone_ == HitCloseBtn);
@@ -1070,13 +1335,13 @@ void MainWindow::paintAll(HDC targetDc, int width, int height) {
     if (drawerRect_.right > drawerRect_.left) {
         drawBrutalBox(memDc_, drawerRect_, pal.sidebar, pal.border, border, pal.shadow, shadow);
         drawBrutalButton(memDc_, tabQueueRect_, L"QUEUE", fontSmallMono_,
-                         drawerTab_ == DrawerTab::Queue ? pal.accentDeep : pal.panel, RGB(0, 0, 0), pal.border, dpiScale(2), 0,
+                         drawerTab_ == DrawerTab::Queue ? pal.accentDeep : pal.panel, drawerTab_ == DrawerTab::Queue ? RGB(0, 0, 0) : pal.text, pal.border, dpiScale(2), 0,
                          pressedZone_ == HitTabQueue, hoveredZone_ == HitTabQueue);
         drawBrutalButton(memDc_, tabChaptersRect_, L"CHAPS", fontSmallMono_,
-                         drawerTab_ == DrawerTab::Chapters ? pal.accentDeep : pal.panel, RGB(0, 0, 0), pal.border, dpiScale(2), 0,
+                         drawerTab_ == DrawerTab::Chapters ? pal.accentDeep : pal.panel, drawerTab_ == DrawerTab::Chapters ? RGB(0, 0, 0) : pal.text, pal.border, dpiScale(2), 0,
                          pressedZone_ == HitTabChapters, hoveredZone_ == HitTabChapters);
         drawBrutalButton(memDc_, tabLibraryRect_, L"LIB", fontSmallMono_,
-                         drawerTab_ == DrawerTab::Library ? pal.accentDeep : pal.panel, RGB(0, 0, 0), pal.border, dpiScale(2), 0,
+                         drawerTab_ == DrawerTab::Library ? pal.accentDeep : pal.panel, drawerTab_ == DrawerTab::Library ? RGB(0, 0, 0) : pal.text, pal.border, dpiScale(2), 0,
                          pressedZone_ == HitTabLibrary, hoveredZone_ == HitTabLibrary);
 
         drawBrutalButton(memDc_, drawerOpenFileRect_, L"+FILE", fontSmallMono_, pal.lime, RGB(0, 0, 0), pal.border, dpiScale(2), 0,
@@ -1086,15 +1351,20 @@ void MainWindow::paintAll(HDC targetDc, int width, int height) {
         drawBrutalButton(memDc_, drawerScanRect_, L"SCAN", fontSmallMono_, pal.panel, pal.text, pal.border, dpiScale(2), 0,
                          pressedZone_ == HitDrawerScan, hoveredZone_ == HitDrawerScan);
 
-        // Scrollable rows with 16:9 thumbnails & duration tags
+        // Scrollable rows with 16:9 thumbnails & duration tags + scrollbar indicator
         const int rowH = dpiScale(52);
         const int rowGap = dpiScale(6);
-        const int maxRows = std::max<int>(1, static_cast<int>(drawerListRect_.bottom - drawerListRect_.top) / (rowH + rowGap));
-        const int startIdx = std::clamp(drawerScrollOffset_, 0, (std::max)(0, static_cast<int>(drawerRows_.size()) - 1));
+        const int maxRows = drawerMaxRows();
+        const int totalRows = static_cast<int>(drawerRows_.size());
+        const int maxScroll = (std::max)(0, totalRows - maxRows);
+        drawerScrollOffset_ = std::clamp(drawerScrollOffset_, 0, maxScroll);
+        const bool hasScrollbar = totalRows > maxRows;
+        const int sbReserve = hasScrollbar ? dpiScale(10) : 0;
+
         int ry = drawerListRect_.top;
-        for (int i = startIdx; i < static_cast<int>(drawerRows_.size()) && (i - startIdx) < maxRows; ++i) {
+        for (int i = drawerScrollOffset_; i < totalRows && (i - drawerScrollOffset_) < maxRows; ++i) {
             const auto& item = drawerRows_[static_cast<size_t>(i)];
-            RECT rowRect{drawerListRect_.left, ry, drawerListRect_.right, ry + rowH};
+            RECT rowRect{drawerListRect_.left, ry, drawerListRect_.right - sbReserve, ry + rowH};
             const bool isHov = (hoveredZone_ >= HitDrawerRowBase && hoveredRowIndex_ == i);
             const COLORREF rowFill = item.active ? pal.lime : (isHov ? pal.accentDeep : pal.panel);
             drawBrutalBox(memDc_, rowRect, rowFill, pal.border, dpiScale(2), pal.shadow, 0);
@@ -1125,21 +1395,30 @@ void MainWindow::paintAll(HDC targetDc, int width, int height) {
                 SelectObject(memDc_, oldF);
             }
 
-            // Title & Duration tag
+            // Title & Duration tag (high-contrast on both Light and Dark canvas)
             RECT textRect{thumbRect.right + dpiScale(8), rowRect.top + dpiScale(4), rowRect.right - dpiScale(6), rowRect.bottom - dpiScale(20)};
             SetBkMode(memDc_, TRANSPARENT);
-            SetTextColor(memDc_, RGB(0, 0, 0));
+            SetTextColor(memDc_, (item.active || isHov) ? RGB(0, 0, 0) : pal.text);
             HGDIOBJ oldF = SelectObject(memDc_, fontButton_);
             DrawTextW(memDc_, item.title.c_str(), -1, &textRect, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
 
             if (!item.durationText.empty()) {
                 RECT durRect{thumbRect.right + dpiScale(8), rowRect.bottom - dpiScale(20), rowRect.right - dpiScale(6), rowRect.bottom - dpiScale(3)};
                 SelectObject(memDc_, fontSmallMono_);
-                SetTextColor(memDc_, pal.muted);
+                SetTextColor(memDc_, (item.active || isHov) ? RGB(36, 36, 36) : pal.muted);
                 DrawTextW(memDc_, item.durationText.c_str(), -1, &durRect, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
             }
             SelectObject(memDc_, oldF);
             ry += rowH + rowGap;
+        }
+        if (hasScrollbar) {
+            RECT sbTrack{drawerListRect_.right - dpiScale(6), drawerListRect_.top, drawerListRect_.right, drawerListRect_.bottom};
+            fillSolidRect(memDc_, sbTrack, pal.background);
+            const int trackH = sbTrack.bottom - sbTrack.top;
+            const int thumbH = std::max<int>(dpiScale(20), (trackH * maxRows) / totalRows);
+            const int thumbY = sbTrack.top + (maxScroll > 0 ? ((trackH - thumbH) * drawerScrollOffset_) / maxScroll : 0);
+            RECT sbThumb{sbTrack.left, thumbY, sbTrack.right, thumbY + thumbH};
+            drawBrutalBox(memDc_, sbThumb, pal.accentDeep, pal.border, dpiScale(1), pal.shadow, 0);
         }
         if (drawerRows_.empty()) {
             SetBkMode(memDc_, TRANSPARENT);
@@ -1151,17 +1430,7 @@ void MainWindow::paintAll(HDC targetDc, int width, int height) {
         }
     }
 
-    // 7. Hover Thumbnail Preview Box + Estimated Frame Number above Timeline (windowed mode)
-    if (!fullscreen_ && (mouseInsideTimeline_ || seekDragging_) && cachedDurationSec_ > 0.0 && hoverSeconds_ >= 0.0) {
-        const int prevW = dpiScale(196);
-        const int prevH = dpiScale(132);
-        const int px = std::clamp<int>(static_cast<int>(hoverPt_.x) - prevW / 2, static_cast<int>(timelineCardRect_.left),
-                                      std::max<int>(static_cast<int>(timelineCardRect_.left), static_cast<int>(timelineCardRect_.right) - prevW));
-        const int py = timelineCardRect_.top - prevH - dpiScale(10);
-        paintHoverPreviewBox(memDc_, {px, py, px + prevW, py + prevH});
-    }
-
-    // Single atomic blit to screen
+    // Single atomic blit to screen (hover preview floats cleanly via hoverPreviewWnd_)
     BitBlt(targetDc, 0, 0, width, height, memDc_, 0, 0, SRCCOPY);
 }
 
@@ -1171,16 +1440,20 @@ void MainWindow::paintTimelineAndDeck(HDC dc) {
     const int shadow = dpiScale(6);
     const int btnShadow = dpiScale(4);
 
-    // Timeline & Scrubber Card
+    // Timeline & Scrubber Card (tracks smoothly via visualPositionSec_ + subtle hover thickness)
     drawBrutalBox(dc, timelineCardRect_, pal.panel, pal.border, border, pal.shadow, fullscreen_ ? dpiScale(4) : shadow);
-    drawBrutalBox(dc, timelineTrackRect_, pal.background, pal.border, dpiScale(2), pal.shadow, 0);
+    const int hoverGrow = static_cast<int>(std::lround(dpiScale(2) * timelineHoverAnim_));
+    RECT trackDrawRect{timelineTrackRect_.left, timelineTrackRect_.top - hoverGrow,
+                       timelineTrackRect_.right, timelineTrackRect_.bottom + hoverGrow};
+    drawBrutalBox(dc, trackDrawRect, pal.background, pal.border, dpiScale(2), pal.shadow, 0);
 
-    const double ratio = (cachedDurationSec_ > 0.0) ? std::clamp(cachedPositionSec_ / cachedDurationSec_, 0.0, 1.0) : 0.0;
-    const int trackInnerW = std::max<int>(1, static_cast<int>(timelineTrackRect_.right - timelineTrackRect_.left) - dpiScale(4));
+    const double displayPos = seekDragging_ ? cachedPositionSec_ : visualPositionSec_;
+    const double ratio = (cachedDurationSec_ > 0.0) ? std::clamp(displayPos / cachedDurationSec_, 0.0, 1.0) : 0.0;
+    const int trackInnerW = std::max<int>(1, static_cast<int>(trackDrawRect.right - trackDrawRect.left) - dpiScale(4));
     const int fillW = static_cast<int>(std::lround(trackInnerW * ratio));
     if (fillW > 0) {
-        RECT progRect{timelineTrackRect_.left + dpiScale(2), timelineTrackRect_.top + dpiScale(2),
-                      timelineTrackRect_.left + dpiScale(2) + fillW, timelineTrackRect_.bottom - dpiScale(2)};
+        RECT progRect{trackDrawRect.left + dpiScale(2), trackDrawRect.top + dpiScale(2),
+                      trackDrawRect.left + dpiScale(2) + fillW, trackDrawRect.bottom - dpiScale(2)};
         fillSolidRect(dc, progRect, pal.accent);
     }
 
@@ -1188,29 +1461,37 @@ void MainWindow::paintTimelineAndDeck(HDC dc) {
     if (cachedDurationSec_ > 0.0 && !cachedChapters_.empty()) {
         for (const auto& ch : cachedChapters_) {
             const double cr = std::clamp(ch.startSeconds / cachedDurationSec_, 0.0, 1.0);
-            const int tx = timelineTrackRect_.left + dpiScale(2) + static_cast<int>(std::lround(trackInnerW * cr));
-            fillSolidRect(dc, {tx - 1, timelineTrackRect_.top, tx + 2, timelineTrackRect_.bottom}, pal.border);
+            const int tx = trackDrawRect.left + dpiScale(2) + static_cast<int>(std::lround(trackInnerW * cr));
+            fillSolidRect(dc, {tx - 1, trackDrawRect.top, tx + 2, trackDrawRect.bottom}, pal.border);
         }
     }
 
     // A -> B Repeat loop range + markers
     if (cachedDurationSec_ > 0.0 && abPointA_.has_value()) {
         const double ar = std::clamp(*abPointA_ / cachedDurationSec_, 0.0, 1.0);
-        const int ax = timelineTrackRect_.left + dpiScale(2) + static_cast<int>(std::lround(trackInnerW * ar));
+        const int ax = trackDrawRect.left + dpiScale(2) + static_cast<int>(std::lround(trackInnerW * ar));
         if (abPointB_.has_value()) {
             const double br = std::clamp(*abPointB_ / cachedDurationSec_, 0.0, 1.0);
-            const int bx = timelineTrackRect_.left + dpiScale(2) + static_cast<int>(std::lround(trackInnerW * br));
-            fillSolidRect(dc, {ax, timelineTrackRect_.top + 2, (std::max)(ax + 3, bx), timelineTrackRect_.bottom - 2}, pal.accentDeep);
-            fillSolidRect(dc, {bx - dpiScale(2), timelineTrackRect_.top - dpiScale(4), bx + dpiScale(3), timelineTrackRect_.bottom + dpiScale(4)}, pal.lime);
+            const int bx = trackDrawRect.left + dpiScale(2) + static_cast<int>(std::lround(trackInnerW * br));
+            fillSolidRect(dc, {ax, trackDrawRect.top + 2, (std::max)(ax + 3, bx), trackDrawRect.bottom - 2}, pal.accentDeep);
+            fillSolidRect(dc, {bx - dpiScale(2), trackDrawRect.top - dpiScale(4), bx + dpiScale(3), trackDrawRect.bottom + dpiScale(4)}, pal.lime);
         }
-        fillSolidRect(dc, {ax - dpiScale(2), timelineTrackRect_.top - dpiScale(4), ax + dpiScale(3), timelineTrackRect_.bottom + dpiScale(4)}, pal.accentDeep);
+        fillSolidRect(dc, {ax - dpiScale(2), trackDrawRect.top - dpiScale(4), ax + dpiScale(3), trackDrawRect.bottom + dpiScale(4)}, pal.accentDeep);
+    }
+
+    // Hover hairline indicator
+    if ((mouseInsideTimeline_ || seekDragging_) && cachedDurationSec_ > 0.0 && hoverSeconds_ >= 0.0) {
+        const double hr = std::clamp(hoverSeconds_ / cachedDurationSec_, 0.0, 1.0);
+        const int hxTick = trackDrawRect.left + dpiScale(2) + static_cast<int>(std::lround(trackInnerW * hr));
+        fillSolidRect(dc, {hxTick - 1, trackDrawRect.top + 2, hxTick + 2, trackDrawRect.bottom - 2}, pal.accentDeep);
     }
 
     // Rectangular draggable playhead
     const int headW = dpiScale(14);
-    const int hx = timelineTrackRect_.left + dpiScale(2) + fillW - headW / 2;
-    const int headX = std::clamp<int>(hx, static_cast<int>(timelineTrackRect_.left), static_cast<int>(timelineTrackRect_.right) - headW);
-    RECT headRect{headX, timelineTrackRect_.top - dpiScale(4), headX + headW, timelineTrackRect_.bottom + dpiScale(4)};
+    const int hx = trackDrawRect.left + dpiScale(2) + fillW - headW / 2;
+    const int headX = std::clamp<int>(hx, static_cast<int>(trackDrawRect.left), static_cast<int>(trackDrawRect.right) - headW);
+    lastPlayheadPx_ = headX;
+    RECT headRect{headX, trackDrawRect.top - dpiScale(4), headX + headW, trackDrawRect.bottom + dpiScale(4)};
     drawBrutalBox(dc, headRect, pal.lime, pal.border, dpiScale(2), pal.shadow, 0);
 
     // Clickable Elapsed / Remaining Timecode box
@@ -1237,16 +1518,18 @@ void MainWindow::paintTimelineAndDeck(HDC dc) {
                      pressedZone_ == HitNextBtn, hoveredZone_ == HitNextBtn);
 
     const wchar_t* abLbl = (abPointA_.has_value() && abPointB_.has_value()) ? L"A-B" : (abPointA_.has_value() ? L"A--" : L"A->B");
+    const bool abActive = abPointA_.has_value();
     const COLORREF abFill = (abPointA_.has_value() && abPointB_.has_value()) ? pal.lime : (abPointA_.has_value() ? pal.accentDeep : pal.panel);
-    drawBrutalButton(dc, abRepeatRect_, abLbl, fontSmallMono_, abFill, RGB(0, 0, 0), pal.border, border, btnShadow,
+    drawBrutalButton(dc, abRepeatRect_, abLbl, fontSmallMono_, abFill, abActive ? RGB(0, 0, 0) : pal.text, pal.border, border, btnShadow,
                      pressedZone_ == HitAbRepeatBtn, hoveredZone_ == HitAbRepeatBtn);
-    drawBrutalButton(dc, shuffleRect_, playlist_.shuffle() ? L"SHUF*" : L"SHUF", fontSmallMono_,
-                     playlist_.shuffle() ? pal.accentDeep : pal.panel, RGB(0, 0, 0), pal.border, border, btnShadow,
+    const bool shufOn = playlist_.shuffle();
+    drawBrutalButton(dc, shuffleRect_, shufOn ? L"SHUF*" : L"SHUF", fontSmallMono_,
+                     shufOn ? pal.accentDeep : pal.panel, shufOn ? RGB(0, 0, 0) : pal.text, pal.border, border, btnShadow,
                      pressedZone_ == HitShuffleBtn, hoveredZone_ == HitShuffleBtn);
     const RepeatMode rpt = playlist_.repeatMode();
     const wchar_t* rptLbl = (rpt == RepeatMode::All) ? L"R:ALL" : (rpt == RepeatMode::One ? L"R:ONE" : L"R:OFF");
     drawBrutalButton(dc, repeatRect_, rptLbl, fontSmallMono_,
-                     (rpt != RepeatMode::Off) ? pal.accentDeep : pal.panel, RGB(0, 0, 0), pal.border, border, btnShadow,
+                     (rpt != RepeatMode::Off) ? pal.accentDeep : pal.panel, (rpt != RepeatMode::Off) ? RGB(0, 0, 0) : pal.text, pal.border, border, btnShadow,
                      pressedZone_ == HitRepeatBtn, hoveredZone_ == HitRepeatBtn);
 
     const std::wstring volLabel = muted_ ? L"MUTED" : (std::to_wstring(settings_.volume) + L"%");
@@ -1287,12 +1570,13 @@ void MainWindow::paintTimelineAndDeck(HDC dc) {
                      pressedZone_ == HitBoostBtn, hoveredZone_ == HitBoostBtn);
 
     drawBrutalButton(dc, subsBtnRect_, subtitlesEnabled_ ? L"CC ON" : L"CC", fontSmallMono_,
-                     subtitlesEnabled_ ? pal.accentDeep : pal.panel, RGB(0, 0, 0), pal.border, border, btnShadow,
+                     subtitlesEnabled_ ? pal.accentDeep : pal.panel, subtitlesEnabled_ ? RGB(0, 0, 0) : pal.text, pal.border, border, btnShadow,
                      pressedZone_ == HitSubsBtn, hoveredZone_ == HitSubsBtn);
     wchar_t speedLbl[16]{};
     std::swprintf(speedLbl, std::size(speedLbl), L"%.2gX", playbackSpeed_);
+    const bool spdMod = std::abs(playbackSpeed_ - 1.0) > 0.01;
     drawBrutalButton(dc, speedBtnRect_, speedLbl, fontSmallMono_,
-                     (std::abs(playbackSpeed_ - 1.0) > 0.01) ? pal.lime : pal.panel, RGB(0, 0, 0), pal.border, border, btnShadow,
+                     spdMod ? pal.lime : pal.panel, spdMod ? RGB(0, 0, 0) : pal.text, pal.border, border, btnShadow,
                      pressedZone_ == HitSpeedBtn, hoveredZone_ == HitSpeedBtn);
     drawBrutalButton(dc, snapBtnRect_, L"SNAP", fontSmallMono_, pal.panel, pal.text, pal.border, border, btnShadow,
                      pressedZone_ == HitSnapBtn, hoveredZone_ == HitSnapBtn);
@@ -1300,12 +1584,12 @@ void MainWindow::paintTimelineAndDeck(HDC dc) {
                      pipMode_ ? pal.accent : pal.panel, pipMode_ ? RGB(255, 255, 255) : pal.text, pal.border, border, btnShadow,
                      pressedZone_ == HitPipBtn, hoveredZone_ == HitPipBtn);
     drawBrutalButton(dc, fullBtnRect_, fullscreen_ ? L"EXIT" : L"FULL", fontSmallMono_,
-                     fullscreen_ ? pal.accentDeep : pal.panel, RGB(0, 0, 0), pal.border, border, btnShadow,
+                     fullscreen_ ? pal.accentDeep : pal.panel, fullscreen_ ? RGB(0, 0, 0) : pal.text, pal.border, border, btnShadow,
                      pressedZone_ == HitFullBtn, hoveredZone_ == HitFullBtn);
     if (!fullscreen_) {
         const bool drawerShownNow = (drawerRect_.right > drawerRect_.left);
         drawBrutalButton(dc, drawerBtnRect_, drawerShownNow ? L"HIDE" : L"LIST", fontSmallMono_,
-                         drawerShownNow ? pal.accentDeep : pal.panel, RGB(0, 0, 0), pal.border, border, btnShadow,
+                         drawerShownNow ? pal.accentDeep : pal.panel, drawerShownNow ? RGB(0, 0, 0) : pal.text, pal.border, border, btnShadow,
                          pressedZone_ == HitDrawerBtn, hoveredZone_ == HitDrawerBtn);
     }
 }
@@ -1354,16 +1638,6 @@ void MainWindow::paintVinylDeck(HDC targetDc, int width, int height) {
     const ThemePalette& pal = getThemePalette(settings_.theme);
     const int border = dpiScale(3);
 
-    // 1. Dark Neo-Brutalist Stage with high-contrast halftone grid
-    fillSolidRect(vinylMemDc_, {0, 0, width, height}, RGB(16, 16, 18));
-    const int gridStep = dpiScale(36);
-    for (int gx = 0; gx < width; gx += gridStep) {
-        fillSolidRect(vinylMemDc_, {gx, 0, gx + 1, height}, RGB(28, 28, 32));
-    }
-    for (int gy = 0; gy < height; gy += gridStep) {
-        fillSolidRect(vinylMemDc_, {0, gy, width, gy + 1}, RGB(28, 28, 32));
-    }
-
     const bool wideLayout = width >= dpiScale(520) && height >= dpiScale(240);
     const int diskAreaW = wideLayout ? (width * 52) / 100 : width;
     const int cx = diskAreaW / 2;
@@ -1371,16 +1645,19 @@ void MainWindow::paintVinylDeck(HDC targetDc, int width, int height) {
     const int maxR = std::max<int>(dpiScale(42), ((std::min)(diskAreaW, height) * 38) / 100);
     const int sleevePad = dpiScale(12);
     RECT platterBox{cx - maxR - sleevePad, cy - maxR - sleevePad, cx + maxR + sleevePad, cy + maxR + sleevePad};
-    drawBrutalBox(vinylMemDc_, platterBox, RGB(34, 34, 38), pal.accentDeep, border, RGB(0, 0, 0), dpiScale(6));
 
+    // 1. Copy pre-rendered static halftone grid, platter frame & concentric dark grooves in one fast blit
+    ensureVinylBgCache(width, height, maxR, wideLayout);
+    if (vinylBgDc_) {
+        BitBlt(vinylMemDc_, 0, 0, width, height, vinylBgDc_, 0, 0, SRCCOPY);
+    }
     GdiFlush();
 
-    // 2. Direct-pixel rotated vinyl + circular album cover / neo-brutalist record label
+    // 2. Direct-pixel rotated inner label/album-art + fast specular groove sheen (zero trig on dark outer disc)
     uint32_t* dst = static_cast<uint32_t*>(vinylBits_);
     const float cosA = static_cast<float>(std::cos(-vinylAngleRad_));
     const float sinA = static_cast<float>(std::sin(-vinylAngleRad_));
     const float outerR = static_cast<float>(maxR);
-    const float outerR2 = outerR * outerR;
     const float labelR = outerR * (hasAlbumArt_ ? 0.56f : 0.44f);
     const float labelR2 = labelR * labelR;
     const float holeR = (std::max)(4.0f, outerR * 0.065f);
@@ -1393,10 +1670,25 @@ void MainWindow::paintVinylDeck(HDC targetDc, int width, int height) {
         ? reinterpret_cast<const uint32_t*>(albumArt_.pixels.data())
         : nullptr;
 
-    const int y0 = std::max<int>(0, cy - maxR - 2);
-    const int y1 = std::min<int>(height - 1, cy + maxR + 2);
-    const int x0 = std::max<int>(0, cx - maxR - 2);
-    const int x1 = std::min<int>(width - 1, cx + maxR + 2);
+    // Subtle rotated gloss sheen lines on outer grooves using fast DC_PEN without per-pixel atan2/sqrt
+    const float sheenCos = static_cast<float>(std::cos(vinylAngleRad_ + 0.6));
+    const float sheenSin = static_cast<float>(std::sin(vinylAngleRad_ + 0.6));
+    HGDIOBJ oldPen = SelectObject(vinylMemDc_, GetStockObject(DC_PEN));
+    SetDCPenColor(vinylMemDc_, RGB(48, 48, 54));
+    for (int k = -1; k <= 1; k += 2) {
+        const float ux = sheenCos * k;
+        const float uy = sheenSin * k;
+        MoveToEx(vinylMemDc_, cx + static_cast<int>(ux * (labelR + 4.0f)), cy + static_cast<int>(uy * (labelR + 4.0f)), nullptr);
+        LineTo(vinylMemDc_, cx + static_cast<int>(ux * (outerR - 5.0f)), cy + static_cast<int>(uy * (outerR - 5.0f)));
+    }
+    SelectObject(vinylMemDc_, oldPen);
+    GdiFlush();
+
+    const int y0 = std::max<int>(0, cy - static_cast<int>(labelR) - 2);
+    const int y1 = std::min<int>(height - 1, cy + static_cast<int>(labelR) + 2);
+    const int x0 = std::max<int>(0, cx - static_cast<int>(labelR) - 2);
+    const int x1 = std::min<int>(width - 1, cx + static_cast<int>(labelR) + 2);
+    (void)rimIn2;
 
     for (int py = y0; py <= y1; ++py) {
         const float dy = static_cast<float>(py - cy);
@@ -1405,70 +1697,58 @@ void MainWindow::paintVinylDeck(HDC targetDc, int width, int height) {
         for (int px = x0; px <= x1; ++px) {
             const float dx = static_cast<float>(px - cx);
             const float r2 = dx * dx + dy2;
-            if (r2 > outerR2) continue;
+            if (r2 > labelR2) continue;
 
             if (r2 <= holeR2) {
                 row[px] = 0x00FFD23F;  // Yellow spindle
                 continue;
             }
-            if (r2 >= rimIn2) {
-                row[px] = 0x00000000;
-                continue;
-            }
 
             const float rx = dx * cosA - dy * sinA;
             const float ry = dx * sinA + dy * cosA;
-
-            if (r2 <= labelR2) {
-                if (artPx && artW > 0 && artH > 0) {
-                    const float u = (rx / labelR) * 0.5f + 0.5f;
-                    const float v = (ry / labelR) * 0.5f + 0.5f;
-                    const int sx = std::clamp<int>(static_cast<int>(u * (artW - 1)), 0, artW - 1);
-                    const int sy = std::clamp<int>(static_cast<int>(v * (artH - 1)), 0, artH - 1);
-                    if (r2 > (labelR - 3.0f) * (labelR - 3.0f)) {
-                        row[px] = 0x00000000;
-                    } else {
-                        row[px] = artPx[sy * artW + sx] & 0x00FFFFFF;
-                    }
+            if (artPx && artW > 0 && artH > 0) {
+                const float u = (rx / labelR) * 0.5f + 0.5f;
+                const float v = (ry / labelR) * 0.5f + 0.5f;
+                const int sx = std::clamp<int>(static_cast<int>(u * (artW - 1)), 0, artW - 1);
+                const int sy = std::clamp<int>(static_cast<int>(v * (artH - 1)), 0, artH - 1);
+                if (r2 > (labelR - 3.0f) * (labelR - 3.0f)) {
+                    row[px] = 0x00000000;
                 } else {
-                    const float ang = std::atan2(ry, rx);
-                    const float dist = std::sqrt(r2);
-                    if (dist > labelR - 3.0f || dist < holeR + 4.0f) {
-                        row[px] = 0x00000000;
-                    } else if (ang >= -0.35f && ang <= 0.35f) {
-                        row[px] = 0x00C6F91F;  // Acid lime sector
-                    } else if (ang >= 1.95f && ang <= 2.65f) {
-                        row[px] = 0x00FF4D4D;  // Vermilion sector
-                    } else if (ang <= -1.95f && ang >= -2.65f) {
-                        row[px] = 0x003B5BFF;  // Electric blue sector
-                    } else if (static_cast<int>(dist / dpiScale(8)) % 2 == 0) {
-                        row[px] = 0x00FFD23F;  // Safety yellow rings
-                    } else {
-                        row[px] = 0x00141414;
-                    }
+                    row[px] = artPx[sy * artW + sx] & 0x00FFFFFF;
                 }
             } else {
-                const float dist = std::sqrt(r2);
                 const float ang = std::atan2(ry, rx);
-                const bool groove = (static_cast<int>(dist) % std::max<int>(3, dpiScale(4))) == 0;
-                const bool shineWedge = (std::abs(ang - 0.6f) < 0.08f) || (std::abs(ang + 2.54f) < 0.08f);
-                row[px] = shineWedge ? 0x003A3A3E : (groove ? 0x00242426 : 0x00101012);
+                const float dist = std::sqrt(r2);
+                if (dist > labelR - 3.0f || dist < holeR + 4.0f) {
+                    row[px] = 0x00000000;
+                } else if (ang >= -0.35f && ang <= 0.35f) {
+                    row[px] = 0x00C6F91F;  // Acid lime sector
+                } else if (ang >= 1.95f && ang <= 2.65f) {
+                    row[px] = 0x00FF4D4D;  // Vermilion sector
+                } else if (ang <= -1.95f && ang >= -2.65f) {
+                    row[px] = 0x003B5BFF;  // Electric blue sector
+                } else if (static_cast<int>(dist / dpiScale(8)) % 2 == 0) {
+                    row[px] = 0x00FFD23F;  // Safety yellow rings
+                } else {
+                    row[px] = 0x00141414;
+                }
             }
         }
     }
 
-    // 3. Neo-Brutalist Pivoting Tonearm
+    // 3. Smoothly animated Neo-Brutalist Pivoting Tonearm
     {
-        const bool isPlaying = playback_ && playback_->state() == PlaybackState::Playing;
+        const double armRatioX = 0.94 - 0.32 * tonearmBlend_;
+        const double armRatioY = 0.42 - 0.26 * tonearmBlend_;
         const int pivotX = platterBox.right - dpiScale(18);
         const int pivotY = platterBox.top + dpiScale(18);
-        const int armTipX = cx + static_cast<int>(outerR * (isPlaying ? 0.62f : 0.94f));
-        const int armTipY = cy + static_cast<int>(outerR * (isPlaying ? 0.16f : 0.42f));
+        const int armTipX = cx + static_cast<int>(outerR * armRatioX);
+        const int armTipY = cy + static_cast<int>(outerR * armRatioY);
         HPEN armPen = CreatePen(PS_SOLID, std::max<int>(4, dpiScale(5)), RGB(255, 210, 63));
-        HPEN oldPen = static_cast<HPEN>(SelectObject(vinylMemDc_, armPen));
+        HPEN oldArmPen = static_cast<HPEN>(SelectObject(vinylMemDc_, armPen));
         MoveToEx(vinylMemDc_, pivotX, pivotY, nullptr);
         LineTo(vinylMemDc_, armTipX, armTipY);
-        SelectObject(vinylMemDc_, oldPen);
+        SelectObject(vinylMemDc_, oldArmPen);
         DeleteObject(armPen);
         drawBrutalBox(vinylMemDc_, {pivotX - dpiScale(8), pivotY - dpiScale(8), pivotX + dpiScale(8), pivotY + dpiScale(8)},
                       pal.danger, pal.border, dpiScale(2), pal.shadow, 0);
@@ -1476,7 +1756,7 @@ void MainWindow::paintVinylDeck(HDC targetDc, int width, int height) {
                       pal.lime, pal.border, dpiScale(2), pal.shadow, 0);
     }
 
-    // 4. Audio Deck Metadata Card on right (when wide enough)
+    // 4. Audio Deck Metadata Card on right (when wide enough) + crisp reactive meter bars
     if (wideLayout) {
         const int cardX = diskAreaW + dpiScale(10);
         const int cardR = width - dpiScale(24);
@@ -1495,6 +1775,24 @@ void MainWindow::paintVinylDeck(HDC targetDc, int width, int height) {
             HGDIOBJ oldF = SelectObject(vinylMemDc_, fontSmallMono_);
             SetTextColor(vinylMemDc_, RGB(0, 0, 0));
             DrawTextW(vinylMemDc_, isPlaying ? L"AUDIO // PLAYING" : L"AUDIO // PAUSED", -1, &tagR, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+            // Subtle 4-bar equalizer indicator at top-right of metadata card
+            if (inR - tagR.right > dpiScale(46)) {
+                const int barW = dpiScale(6);
+                const int barGap = dpiScale(3);
+                const int baseBottom = tagR.bottom;
+                const int maxBarH = dpiScale(18);
+                int bx = inR - (4 * barW + 3 * barGap);
+                for (int b = 0; b < 4; ++b) {
+                    const double wave = isPlaying
+                        ? (0.35 + 0.65 * std::abs(std::sin(vinylAngleRad_ * (3.0 + b * 1.15) + b * 0.9)))
+                        : 0.22;
+                    const int bh = std::max<int>(dpiScale(4), static_cast<int>(std::lround(maxBarH * wave)));
+                    const COLORREF bCol = (b == 3) ? pal.danger : ((b == 2) ? pal.lime : pal.accent);
+                    drawBrutalBox(vinylMemDc_, {bx, baseBottom - bh, bx + barW, baseBottom}, bCol, pal.border, dpiScale(1), pal.shadow, 0);
+                    bx += barW + barGap;
+                }
+            }
 
             RECT ttlR{inL, card.top + dpiScale(42), inR, card.top + dpiScale(94)};
             SelectObject(vinylMemDc_, fontTitle_);
@@ -1848,10 +2146,10 @@ void MainWindow::playSource(const MediaSource& mediaSrc, bool addToPlaylist) {
         currentHasVideo_ = false;
         probedAudioInfo_ = {};
         requestAlbumArtAsync(mediaSrc.location, mediaSrc.thumbnailUrl);
-        SetTimer(window_, TimerVinyl, 33, nullptr);
     }
     updateStageVisibility();
     setStatusText(L"Loading media...");
+    ensureUiAnimTimer();
     rebuildDrawerRows();
     refreshThumbnailsAsync();
     Logger::info(mediaSrc.isNetwork() ? (L"Network source opened: " + sanitizeUrlForLog(mediaSrc.location))
@@ -2648,7 +2946,7 @@ void MainWindow::showToolbarMenu(HitZone zone) {
         items.push_back({L"Diagnostics & Logs...", L"", CommandDiagnosticsLogs});
         items.push_back({L"", L"", 0, false, true});
         items.push_back({L"Preferences & Keybinds...", L"", CommandPreferences});
-        items.push_back({L"Toggle Light / Dark Canvas", L"", CommandToggleTheme, settings_.theme == ThemeMode::Dark});
+        items.push_back({L"Dark Canvas Mode", L"", CommandToggleTheme, settings_.theme == ThemeMode::Dark});
         items.push_back({L"Check for Updates...", L"", CommandCheckUpdates});
         items.push_back({L"About Aurora", L"", MenuAbout});
     }
@@ -2720,37 +3018,51 @@ void MainWindow::showMediaInfo() {
 
 void MainWindow::updatePlaybackPosition() {
     if (!playback_) return;
+    const PlaybackState curState = playback_->state();
+    if (curState == PlaybackState::Idle) return;
+
     const MediaInfo info = playback_->mediaInfo();
     if (info.duration100ns > 0) {
         cachedDurationSec_ = static_cast<double>(info.duration100ns) / 10000000.0;
         if (!seekDragging_) {
             cachedPositionSec_ = static_cast<double>(info.position100ns) / 10000000.0;
+            if (std::abs(cachedPositionSec_ - visualPositionSec_) <= 2.5) {
+                visualPositionSec_ = cachedPositionSec_;
+            } else {
+                ensureUiAnimTimer();
+            }
         }
         if (abPointA_.has_value() && abPointB_.has_value() && cachedPositionSec_ >= *abPointB_) {
             playback_->seek(*abPointA_);
         }
         const std::wstring text = formattedTimePair(cachedPositionSec_, cachedDurationSec_);
-        if (text != timeText_) {
-            setTimeText(text);
+        const int innerW = std::max<int>(1, static_cast<int>(timelineTrackRect_.right - timelineTrackRect_.left) - dpiScale(4));
+        const int headW = dpiScale(14);
+        const int fillW = static_cast<int>(std::lround(innerW * std::clamp(visualPositionSec_ / cachedDurationSec_, 0.0, 1.0)));
+        const int nextHeadX = std::clamp<int>(timelineTrackRect_.left + dpiScale(2) + fillW - headW / 2,
+                                              static_cast<int>(timelineTrackRect_.left),
+                                              static_cast<int>(timelineTrackRect_.right) - headW);
+        if (text != timeText_ || nextHeadX != lastPlayheadPx_) {
+            if (text != timeText_) setTimeText(text);
             requestUiRepaint();
         }
         const int pct = static_cast<int>(std::clamp((cachedPositionSec_ * 100.0) / cachedDurationSec_, 0.0, 100.0));
         if (pct != lastTaskbarPercent_) {
             lastTaskbarPercent_ = pct;
-            const PlaybackState st = playback_->state();
             WindowsIntegration::setTaskbarProgress(window_, info.position100ns, info.duration100ns,
-                                                   st == PlaybackState::Paused, st == PlaybackState::Error);
+                                                   curState == PlaybackState::Paused, curState == PlaybackState::Error);
         }
     } else if (lastTaskbarPercent_ != -1) {
         lastTaskbarPercent_ = -1;
         cachedPositionSec_ = 0.0;
+        visualPositionSec_ = 0.0;
         cachedDurationSec_ = 0.0;
         setTimeText(formattedTimePair(0.0, 0.0));
         WindowsIntegration::clearTaskbarProgress(window_);
         requestUiRepaint();
     }
 
-    if (statsOsdEnabled_ && playback_->state() == PlaybackState::Playing) {
+    if (statsOsdEnabled_ && curState == PlaybackState::Playing) {
         const PlaybackStats st = playback_->playbackStats();
         wchar_t osd[256]{};
         std::swprintf(osd, std::size(osd),
@@ -2760,11 +3072,8 @@ void MainWindow::updatePlaybackPosition() {
         playback_->showOsdMessage(osd, 300);
     }
 
-    const PlaybackState curState = playback_->state();
     if (!currentHasVideo_ && curState == PlaybackState::Playing) {
-        SetTimer(window_, TimerVinyl, 33, nullptr);
-    } else {
-        KillTimer(window_, TimerVinyl);
+        ensureUiAnimTimer();
     }
 
     // Fullscreen overlay auto-hide after >= 2.5s cursor idle outside overlay bar (no layout/video resize!)
@@ -2912,6 +3221,7 @@ void MainWindow::openNetworkSource(const MediaSource& source, bool allowResolve,
     auto cancelPtr = urlResolveCancel_;
     setStatusText(L"Resolving URL...");
     displayFileName_ = L"RESOLVING STREAM...";
+    ensureUiAnimTimer();
     requestUiRepaint();
 
     const HWND targetHwnd = window_;
@@ -3134,6 +3444,7 @@ LRESULT MainWindow::handleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
     case WM_MOVE:
         if (pipMode_) syncPipOverlayWindow();
         if (fullscreen_) syncFullscreenOverlayWindow();
+        syncHoverPreviewWindow();
         return 0;
     case WM_SIZE:
         if (wParam == SIZE_MINIMIZED && settings_.showTrayIcon && settings_.minimizeToTray) {
@@ -3182,7 +3493,9 @@ LRESULT MainWindow::handleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
             const double ratio = std::clamp(static_cast<double>(pt.x - timelineTrackRect_.left) / static_cast<double>(span), 0.0, 1.0);
             hoverSeconds_ = cachedDurationSec_ * ratio;
             cachedPositionSec_ = hoverSeconds_;
+            visualPositionSec_ = hoverSeconds_;
             requestHoverPreviewAsync(hoverSeconds_);
+            syncHoverPreviewWindow();
             requestUiRepaint();
         } else if (volumeDragging_) {
             const int w = (std::max)(1L, volumeBlocksRect_.right - volumeBlocksRect_.left);
@@ -3193,13 +3506,19 @@ LRESULT MainWindow::handleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
             const int span = (std::max)(1L, timelineTrackRect_.right - timelineTrackRect_.left);
             const double ratio = std::clamp(static_cast<double>(pt.x - timelineTrackRect_.left) / static_cast<double>(span), 0.0, 1.0);
             hoverSeconds_ = cachedDurationSec_ * ratio;
-            mouseInsideTimeline_ = true;
+            if (!mouseInsideTimeline_) {
+                mouseInsideTimeline_ = true;
+                ensureUiAnimTimer();
+            }
             requestHoverPreviewAsync(hoverSeconds_);
+            syncHoverPreviewWindow();
             requestUiRepaint();
         } else if (mouseInsideTimeline_ || z != hoveredZone_ || (z == HitDrawerRowBase && param != hoveredRowIndex_)) {
             mouseInsideTimeline_ = false;
             hoveredZone_ = z;
             hoveredRowIndex_ = (z == HitDrawerRowBase) ? param : -1;
+            ensureUiAnimTimer();
+            syncHoverPreviewWindow();
             requestUiRepaint();
         }
 
@@ -3211,6 +3530,8 @@ LRESULT MainWindow::handleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
         mouseInsideTimeline_ = false;
         hoveredZone_ = HitNone;
         hoveredRowIndex_ = -1;
+        ensureUiAnimTimer();
+        syncHoverPreviewWindow();
         requestUiRepaint();
         return 0;
     case WM_LBUTTONDOWN: {
@@ -3295,8 +3616,8 @@ LRESULT MainWindow::handleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
         ScreenToClient(window_, &pt);
         const int delta = GET_WHEEL_DELTA_WPARAM(wParam);
         if (PtInRect(&drawerListRect_, pt)) {
-            drawerScrollOffset_ = std::clamp(drawerScrollOffset_ + (delta > 0 ? -2 : 2),
-                                             0, (std::max)(0, static_cast<int>(drawerRows_.size()) - 1));
+            const int maxScroll = (std::max)(0, static_cast<int>(drawerRows_.size()) - drawerMaxRows());
+            drawerScrollOffset_ = std::clamp(drawerScrollOffset_ + (delta > 0 ? -2 : 2), 0, maxScroll);
             requestUiRepaint();
         } else {
             changeVolume(delta > 0 ? 5 : -5);
@@ -3312,12 +3633,8 @@ LRESULT MainWindow::handleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
                 playback_->updateVideo(true);
             }
         }
-        else if (wParam == TimerVinyl) {
-            vinylAngleRad_ += 0.045;
-            if (vinylAngleRad_ > 6.283185307179586) vinylAngleRad_ -= 6.283185307179586;
-            if (!currentHasVideo_ && playback_ && playback_->state() == PlaybackState::Playing) {
-                if (vinylSurface_ && IsWindowVisible(vinylSurface_)) InvalidateRect(vinylSurface_, nullptr, FALSE);
-            }
+        else if (wParam == TimerUiAnim || wParam == TimerVinyl) {
+            stepUiAnimations();
         }
         return 0;
     case WM_COMMAND: {
@@ -3461,6 +3778,7 @@ LRESULT MainWindow::handleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
         case CommandStatsDialog: showStatsDialog(); return 0;
         case CommandToggleTheme:
             settings_.theme = (settings_.theme == ThemeMode::Dark) ? ThemeMode::Light : ThemeMode::Dark;
+            settingsStore_.save(settings_);
             requestUiRepaint();
             return 0;
         case CommandAudioDialog:
@@ -3544,9 +3862,9 @@ LRESULT MainWindow::handleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
             if (!currentHasVideo_) {
                 probedAudioInfo_ = mi;
                 if (!hasAlbumArt_) requestAlbumArtAsync(source_, currentMediaSource_.thumbnailUrl);
-                SetTimer(window_, TimerVinyl, 33, nullptr);
+                ensureUiAnimTimer();
             } else {
-                KillTimer(window_, TimerVinyl);
+                ensureUiAnimTimer();
             }
             updateStageVisibility();
 
@@ -3596,20 +3914,21 @@ LRESULT MainWindow::handleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
             showErrorDetailsDialog(window_, lastError_, settings_.theme);
         } else if (newState == PlaybackState::Playing) {
             setStatusText(currentHasVideo_ ? L"Playing video" : L"Playing audio");
-            if (!currentHasVideo_) SetTimer(window_, TimerVinyl, 33, nullptr);
+            ensureUiAnimTimer();
             updateStageVisibility();
         } else if (newState == PlaybackState::Buffering) {
             setStatusText(L"Buffering...");
+            ensureUiAnimTimer();
         } else if (newState == PlaybackState::Paused) {
-            KillTimer(window_, TimerVinyl);
+            ensureUiAnimTimer();
             setStatusText(L"Paused");
             updateStageVisibility();
         } else if (newState == PlaybackState::Stopped) {
-            KillTimer(window_, TimerVinyl);
+            ensureUiAnimTimer();
             setStatusText(L"Stopped");
             updateStageVisibility();
         } else if (newState == PlaybackState::Ended) {
-            KillTimer(window_, TimerVinyl);
+            ensureUiAnimTimer();
             saveResumePosition();
             if (playlist_.hasNext()) {
                 playNextItem(false);
@@ -3680,6 +3999,7 @@ LRESULT MainWindow::handleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
     }
     case WM_APP + 6:
         requestUiRepaint();
+        syncHoverPreviewWindow();
         return 0;
     case WM_APP + 7: {
         std::unique_ptr<AlbumArtPayload> payload(reinterpret_cast<AlbumArtPayload*>(lParam));
@@ -3765,6 +4085,8 @@ LRESULT MainWindow::handleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
         KillTimer(window_, TimerPlayback);
         KillTimer(window_, TimerVinyl);
         KillTimer(window_, TimerResizeFlush);
+        KillTimer(window_, TimerUiAnim);
+        uiAnimTimerActive_ = false;
         if (hoverPreviewWnd_) {
             DestroyWindow(hoverPreviewWnd_);
             hoverPreviewWnd_ = nullptr;

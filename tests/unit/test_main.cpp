@@ -11,6 +11,7 @@
 #include "../../src/streaming/credential_store.h"
 #include "../../src/streaming/ytdlp_resolver.h"
 #include "../../src/subtitles/subtitle_helper.h"
+#include "../../src/ui/theme.h"
 #include "../../src/utilities/error.h"
 #include "../../src/utilities/logger.h"
 #include "../../src/utilities/media_tasks.h"
@@ -70,7 +71,12 @@ void testLoggerAndSettings() {
     EXPECT(std::filesystem::exists(aurora::Logger::logFilePath(), ec));
 
     aurora::SettingsStore store(tempRoot / L"settings.ini");
+    EXPECT(store.load().theme == aurora::ThemeMode::Light);
+    EXPECT(aurora::getThemePalette(aurora::ThemeMode::Light).background == RGB(242, 239, 233));
+    EXPECT(aurora::getThemePalette(aurora::ThemeMode::Dark).background == RGB(28, 28, 30));
+
     aurora::AppSettings s;
+    EXPECT(s.theme == aurora::ThemeMode::Light);
     s.width = 1440;
     s.height = 900;
     s.sidebarVisible = false;

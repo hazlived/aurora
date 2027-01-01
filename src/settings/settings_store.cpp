@@ -64,7 +64,7 @@ AppSettings SettingsStore::load() const {
     s.height = std::clamp<int>(GetPrivateProfileIntW(L"Window", L"Height", s.height, p.c_str()), 480, 10000);
     s.sidebarVisible = GetPrivateProfileIntW(L"Window", L"SidebarVisible", 1, p.c_str()) != 0;
     s.sidebarWidth = std::clamp<int>(GetPrivateProfileIntW(L"Window", L"SidebarWidth", s.sidebarWidth, p.c_str()), 210, 560);
-    s.theme = GetPrivateProfileIntW(L"Window", L"Theme", 0, p.c_str()) == 1 ? ThemeMode::Light : ThemeMode::Dark;
+    s.theme = GetPrivateProfileIntW(L"Window", L"Theme", 1, p.c_str()) == 0 ? ThemeMode::Dark : ThemeMode::Light;
 
     s.resumeLastPlayback = GetPrivateProfileIntW(L"General", L"ResumeLastPlayback", 1, p.c_str()) != 0;
     s.singleInstance = GetPrivateProfileIntW(L"General", L"SingleInstance", 0, p.c_str()) != 0;

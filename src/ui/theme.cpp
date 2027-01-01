@@ -33,7 +33,7 @@ const ThemePalette& getThemePalette(ThemeMode mode) {
         RGB(198, 249, 31),   // #C6F91F acid lime
         RGB(255, 77, 77)     // #FF4D4D vermilion
     };
-    return mode == ThemeMode::Light ? neoBrutalDark : neoBrutalLight;
+    return mode == ThemeMode::Dark ? neoBrutalDark : neoBrutalLight;
 }
 
 void fillSolidRect(HDC dc, const RECT& r, COLORREF color) {
@@ -72,14 +72,17 @@ void drawBrutalButton(HDC dc, const RECT& r, const wchar_t* text, HFONT font,
     const int activeShadow = pressed ? 1 : shadowOffset;
     RECT btnRect{r.left + shift, r.top + shift, r.right + shift, r.bottom + shift};
     COLORREF actualFill = fill;
-    if (hovered && !pressed && fill == RGB(255, 255, 255)) {
+    COLORREF actualText = textColor;
+    const bool isNeutralPanel = (fill == RGB(255, 255, 255)) || (fill == RGB(46, 46, 52));
+    if (hovered && !pressed && isNeutralPanel) {
         actualFill = RGB(255, 210, 63);
+        actualText = RGB(0, 0, 0);
     }
     drawBrutalBox(dc, btnRect, actualFill, border, borderPx, border, activeShadow);
     if (text && *text) {
         HGDIOBJ oldFont = font ? SelectObject(dc, font) : nullptr;
         SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, textColor);
+        SetTextColor(dc, actualText);
         RECT tr = btnRect;
         DrawTextW(dc, text, -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         if (oldFont) SelectObject(dc, oldFont);

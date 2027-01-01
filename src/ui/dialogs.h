@@ -12,10 +12,10 @@
 
 namespace aurora {
 
-void showTextInspectorDialog(HWND parent, const std::wstring& title, const std::wstring& body, ThemeMode theme = ThemeMode::Dark);
-void showMediaInfoDialog(HWND parent, const MediaInfo& info, const std::wstring& sourceLocation, ThemeMode theme = ThemeMode::Dark);
-void showPlaybackStatsDialog(HWND parent, PlaybackController& controller, ThemeMode theme = ThemeMode::Dark);
-void showErrorDetailsDialog(HWND parent, const MediaError& err, ThemeMode theme = ThemeMode::Dark);
+void showTextInspectorDialog(HWND parent, const std::wstring& title, const std::wstring& body, ThemeMode theme = ThemeMode::Light);
+void showMediaInfoDialog(HWND parent, const MediaInfo& info, const std::wstring& sourceLocation, ThemeMode theme = ThemeMode::Light);
+void showPlaybackStatsDialog(HWND parent, PlaybackController& controller, ThemeMode theme = ThemeMode::Light);
+void showErrorDetailsDialog(HWND parent, const MediaError& err, ThemeMode theme = ThemeMode::Light);
 
 bool showAudioSettingsDialog(HWND parent, PlaybackController& controller, AppSettings& settings);
 bool showAudioEqualizerDialog(HWND parent, PlaybackController& controller, AppSettings& settings);

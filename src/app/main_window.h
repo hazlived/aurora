@@ -160,15 +160,23 @@ private:
     void releaseBackBuffer();
     void ensureVinylBackBuffer(int width, int height);
     void releaseVinylBackBuffer();
+    void ensureVinylBgCache(int width, int height, int maxR, bool wideLayout);
+    void releaseVinylBgCache();
+    void ensureHoverBackBuffer(int width, int height);
+    void releaseHoverBackBuffer();
     void paintAll(HDC targetDc, int width, int height);
     void paintTimelineAndDeck(HDC dc);
     void paintHoverPreviewBox(HDC dc, RECT box);
     void paintVinylDeck(HDC targetDc, int width, int height);
     void syncPipOverlayWindow();
     void syncFullscreenOverlayWindow();
+    void syncHoverPreviewWindow();
     void updateStageVisibility();
     void showPipOverlayControls();
     void onCursorActivity(POINT screenPt, bool fromChildSurface);
+    void ensureUiAnimTimer();
+    void stepUiAnimations();
+    int drawerMaxRows() const;
     void requestUiRepaint();
 
     HitZone hitTestZone(POINT pt, int* outRowOrStep = nullptr) const;
@@ -252,13 +260,29 @@ private:
     int bufW_ = 0;
     int bufH_ = 0;
 
-    // Spinning vinyl offscreen 32-bit DIB buffer
+    // Spinning audio disc offscreen 32-bit DIB buffer & cached static backdrop
     HDC vinylMemDc_{};
     HBITMAP vinylMemBmp_{};
     HGDIOBJ vinylOldBmp_{};
     void* vinylBits_{};
     int vinylBufW_ = 0;
     int vinylBufH_ = 0;
+
+    HDC vinylBgDc_{};
+    HBITMAP vinylBgBmp_{};
+    HGDIOBJ vinylBgOldBmp_{};
+    int vinylBgW_ = 0;
+    int vinylBgH_ = 0;
+    int vinylBgMaxR_ = 0;
+    bool vinylBgWide_ = false;
+    UINT vinylBgDpi_ = 96;
+    ThemeMode vinylBgTheme_ = ThemeMode::Dark;
+
+    HDC hvMemDc_{};
+    HBITMAP hvMemBmp_{};
+    HGDIOBJ hvOldBmp_{};
+    int hvBufW_ = 0;
+    int hvBufH_ = 0;
 
     // Fonts (Grotesque bold uppercase + crisp monospace)
     HFONT fontTitle_{};
@@ -375,6 +399,17 @@ private:
     POINT lastMouseScreenPt_{};
 
     double vinylAngleRad_ = 0.0;
+    double vinylSpinSpeed_ = 0.0;
+    double tonearmBlend_ = 0.0;
+    double visualPositionSec_ = 0.0;
+    double timelineHoverAnim_ = 0.0;
+    double hoverRevealAnim_ = 0.0;
+    int loadingSweepStep_ = 0;
+    int lastPlayheadPx_ = -1;
+    bool uiAnimTimerActive_ = false;
+    RECT lastPipRect_{};
+    RECT lastFsOverlayRect_{};
+    RECT lastHoverRect_{};
     bool hasAlbumArt_ = false;
     VideoFrameBgra albumArt_;
     MediaInfo probedAudioInfo_{};

@@ -55,7 +55,43 @@ struct SpeedPopupState {
     bool resetHovered = false;
     bool invalidInput = false;
     bool done = false;
+    int targetX = 0;
+    int targetY = 0;
+    int animFrame = 0;
+    HDC memDc{};
+    HBITMAP memBmp{};
+    HGDIOBJ oldBmp{};
+    int bufW = 0;
+    int bufH = 0;
 };
+
+void ensureSpeedBuffer(SpeedPopupState& st, HDC refDc, int w, int h) {
+    if (w <= 0 || h <= 0) return;
+    if (st.memDc && st.bufW == w && st.bufH == h) return;
+    if (st.memDc) {
+        if (st.oldBmp) SelectObject(st.memDc, st.oldBmp);
+        if (st.memBmp) DeleteObject(st.memBmp);
+        DeleteDC(st.memDc);
+    }
+    st.memDc = CreateCompatibleDC(refDc);
+    st.memBmp = CreateCompatibleBitmap(refDc, w, h);
+    st.oldBmp = SelectObject(st.memDc, st.memBmp);
+    st.bufW = w;
+    st.bufH = h;
+}
+
+void releaseSpeedBuffer(SpeedPopupState& st) {
+    if (st.memDc) {
+        if (st.oldBmp) SelectObject(st.memDc, st.oldBmp);
+        if (st.memBmp) DeleteObject(st.memBmp);
+        DeleteDC(st.memDc);
+    }
+    st.memDc = nullptr;
+    st.memBmp = nullptr;
+    st.oldBmp = nullptr;
+    st.bufW = 0;
+    st.bufH = 0;
+}
 
 double speedFromSliderX(const SpeedPopupState& st, int x) {
     const int w = (std::max)(1L, st.sliderTrackRect.right - st.sliderTrackRect.left);
@@ -110,6 +146,20 @@ LRESULT CALLBACK speedPopupProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             return 0;
         }
     }
+    if (msg == WM_TIMER && wParam == 99) {
+        ++st->animFrame;
+        constexpr int TotalFrames = 6;
+        if (st->animFrame >= TotalFrames) {
+            KillTimer(hwnd, 99);
+            SetWindowPos(hwnd, nullptr, st->targetX, st->targetY, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        } else {
+            const double t = static_cast<double>(st->animFrame) / static_cast<double>(TotalFrames);
+            const double ease = 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t);
+            const int offset = static_cast<int>(std::lround(S(st->dpi, 8) * (1.0 - ease)));
+            SetWindowPos(hwnd, nullptr, st->targetX, st->targetY + offset, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        return 0;
+    }
     if (msg == WM_ERASEBKGND) return 1;
     if (msg == WM_CTLCOLOREDIT) {
         HDC hdc = reinterpret_cast<HDC>(wParam);
@@ -140,6 +190,17 @@ LRESULT CALLBACK speedPopupProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             st->hoveredPreset = np;
             st->closeHovered = hc;
             st->resetHovered = hr;
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, hwnd, 0};
+        TrackMouseEvent(&tme);
+        return 0;
+    }
+    if (msg == WM_MOUSELEAVE) {
+        if (st->hoveredPreset != -1 || st->closeHovered || st->resetHovered) {
+            st->hoveredPreset = -1;
+            st->closeHovered = false;
+            st->resetHovered = false;
             InvalidateRect(hwnd, nullptr, FALSE);
         }
         return 0;
@@ -193,9 +254,8 @@ LRESULT CALLBACK speedPopupProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         HDC dc = BeginPaint(hwnd, &ps);
         RECT cr{};
         GetClientRect(hwnd, &cr);
-        HDC mem = CreateCompatibleDC(dc);
-        HBITMAP bmp = CreateCompatibleBitmap(dc, cr.right, cr.bottom);
-        HGDIOBJ oldBmp = SelectObject(mem, bmp);
+        ensureSpeedBuffer(*st, dc, cr.right, cr.bottom);
+        HDC mem = st->memDc;
 
         const ThemePalette& pal = getThemePalette(st->theme);
         const UINT dpi = st->dpi;
@@ -227,9 +287,10 @@ LRESULT CALLBACK speedPopupProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             const bool active = std::abs(SpeedDialogPresets[i] - st->currentSpeed) < 0.015;
             const bool hov = (st->hoveredPreset == static_cast<int>(i));
             const COLORREF fill = active ? pal.lime : (hov ? pal.accentDeep : pal.panel);
+            const COLORREF txtCol = (active || hov) ? RGB(0, 0, 0) : pal.text;
             wchar_t lbl[16]{};
             std::swprintf(lbl, std::size(lbl), L"%.2gX", SpeedDialogPresets[i]);
-            drawBrutalButton(mem, st->presetRects[i], lbl, st->fontMono, fill, RGB(0, 0, 0),
+            drawBrutalButton(mem, st->presetRects[i], lbl, st->fontMono, fill, txtCol,
                              pal.border, S(dpi, 2), 0, active, hov);
         }
 
@@ -257,9 +318,6 @@ LRESULT CALLBACK speedPopupProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
 
         SelectObject(mem, oldF);
         BitBlt(dc, 0, 0, cr.right, cr.bottom, mem, 0, 0, SRCCOPY);
-        SelectObject(mem, oldBmp);
-        DeleteObject(bmp);
-        DeleteDC(mem);
         EndPaint(hwnd, &ps);
         return 0;
     }
@@ -330,9 +388,11 @@ void showSpeedControlDialog(HWND parent, POINT anchorScreenPt, ThemeMode theme,
     const int rowY = barY + S(dpi, 34);
     st.statusRect = {pad, rowY, pad + S(dpi, 112), rowY + S(dpi, 26)};
 
+    st.targetX = x;
+    st.targetY = y;
     HWND popup = CreateWindowExW(
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW, SpeedPopupClass, L"",
-        WS_POPUP | WS_CLIPCHILDREN, x, y, st.popW, st.popH, parent, nullptr, inst, nullptr);
+        WS_POPUP | WS_CLIPCHILDREN, x, y + S(dpi, 8), st.popW, st.popH, parent, nullptr, inst, nullptr);
     if (!popup) {
         DeleteObject(st.fontBold);
         DeleteObject(st.fontMono);
@@ -360,6 +420,7 @@ void showSpeedControlDialog(HWND parent, POINT anchorScreenPt, ThemeMode theme,
 
     ShowWindow(popup, SW_SHOW);
     SetForegroundWindow(popup);
+    SetTimer(popup, 99, 16, nullptr);
 
     MSG msg{};
     while (!st.done && IsWindow(popup) && GetMessageW(&msg, nullptr, 0, 0) > 0) {
@@ -378,6 +439,7 @@ void showSpeedControlDialog(HWND parent, POINT anchorScreenPt, ThemeMode theme,
         }
     }
 
+    releaseSpeedBuffer(st);
     DeleteObject(st.fontBold);
     DeleteObject(st.fontMono);
     DeleteObject(st.fontSmall);

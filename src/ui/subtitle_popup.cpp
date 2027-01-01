@@ -83,10 +83,46 @@ struct SubPopupState {
     bool changed = false;
     bool modalFileOpen = false;
     bool done = false;
+    int targetX = 0;
+    int targetY = 0;
+    int animFrame = 0;
+    HDC memDc{};
+    HBITMAP memBmp{};
+    HGDIOBJ oldBmp{};
+    int bufW = 0;
+    int bufH = 0;
 
     HFONT fontBold{};
     HFONT fontMono{};
 };
+
+void ensureSubBuffer(SubPopupState& st, HDC refDc, int w, int h) {
+    if (w <= 0 || h <= 0) return;
+    if (st.memDc && st.bufW == w && st.bufH == h) return;
+    if (st.memDc) {
+        if (st.oldBmp) SelectObject(st.memDc, st.oldBmp);
+        if (st.memBmp) DeleteObject(st.memBmp);
+        DeleteDC(st.memDc);
+    }
+    st.memDc = CreateCompatibleDC(refDc);
+    st.memBmp = CreateCompatibleBitmap(refDc, w, h);
+    st.oldBmp = SelectObject(st.memDc, st.memBmp);
+    st.bufW = w;
+    st.bufH = h;
+}
+
+void releaseSubBuffer(SubPopupState& st) {
+    if (st.memDc) {
+        if (st.oldBmp) SelectObject(st.memDc, st.oldBmp);
+        if (st.memBmp) DeleteObject(st.memBmp);
+        DeleteDC(st.memDc);
+    }
+    st.memDc = nullptr;
+    st.memBmp = nullptr;
+    st.oldBmp = nullptr;
+    st.bufW = 0;
+    st.bufH = 0;
+}
 
 void refreshSubTracks(SubPopupState& st) {
     st.subTracks.clear();
@@ -277,6 +313,20 @@ LRESULT CALLBACK subPopupProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
     auto* st = reinterpret_cast<SubPopupState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     if (!st) return DefWindowProcW(hwnd, msg, wParam, lParam);
 
+    if (msg == WM_TIMER && wParam == 99) {
+        ++st->animFrame;
+        constexpr int TotalFrames = 6;
+        if (st->animFrame >= TotalFrames) {
+            KillTimer(hwnd, 99);
+            SetWindowPos(hwnd, nullptr, st->targetX, st->targetY, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        } else {
+            const double t = static_cast<double>(st->animFrame) / static_cast<double>(TotalFrames);
+            const double ease = 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t);
+            const int offset = static_cast<int>(std::lround(S(st->dpi, 8) * (1.0 - ease)));
+            SetWindowPos(hwnd, nullptr, st->targetX, st->targetY + offset, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        return 0;
+    }
     if (msg == WM_ACTIVATE && LOWORD(wParam) == WA_INACTIVE && !st->modalFileOpen) {
         closeSubPopup(hwnd, st);
         return 0;
@@ -301,6 +351,16 @@ LRESULT CALLBACK subPopupProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         if (ht != st->hoveredTrack || hb != st->hoveredBtn) {
             st->hoveredTrack = ht;
             st->hoveredBtn = hb;
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, hwnd, 0};
+        TrackMouseEvent(&tme);
+        return 0;
+    }
+    if (msg == WM_MOUSELEAVE) {
+        if (st->hoveredTrack != -1 || st->hoveredBtn != -1) {
+            st->hoveredTrack = -1;
+            st->hoveredBtn = -1;
             InvalidateRect(hwnd, nullptr, FALSE);
         }
         return 0;
@@ -390,9 +450,8 @@ LRESULT CALLBACK subPopupProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         HDC dc = BeginPaint(hwnd, &ps);
         RECT cr{};
         GetClientRect(hwnd, &cr);
-        HDC mem = CreateCompatibleDC(dc);
-        HBITMAP bmp = CreateCompatibleBitmap(dc, cr.right, cr.bottom);
-        HGDIOBJ oldBmp = SelectObject(mem, bmp);
+        ensureSubBuffer(*st, dc, cr.right, cr.bottom);
+        HDC mem = st->memDc;
 
         const ThemePalette& pal = getThemePalette(st->theme);
         const UINT dpi = st->dpi;
@@ -434,7 +493,8 @@ LRESULT CALLBACK subPopupProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             }
             const bool hov = (st->hoveredTrack == static_cast<int>(i));
             const COLORREF fill = selected ? pal.lime : (hov ? pal.accentDeep : pal.panel);
-            drawBrutalButton(mem, st->trackRects[i], label.c_str(), st->fontMono, fill, RGB(0, 0, 0), pal.border, S(dpi, 2), 0, selected, hov);
+            const COLORREF txtCol = (selected || hov) ? RGB(0, 0, 0) : pal.text;
+            drawBrutalButton(mem, st->trackRects[i], label.c_str(), st->fontMono, fill, txtCol, pal.border, S(dpi, 2), 0, selected, hov);
         }
 
         drawBrutalButton(mem, st->addFileBtn, L"+ ADD SUB FILE", st->fontMono, pal.accent, RGB(255, 255, 255), pal.border, S(dpi, 2), 0, false, st->hoveredBtn == 1);
@@ -463,16 +523,14 @@ LRESULT CALLBACK subPopupProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         for (const SubChip* c : allChips(*st)) {
             const bool hov = (st->hoveredBtn == 100 + chipIdx);
             COLORREF fill = c->hasCustomFill ? c->customFill : (c->active ? pal.lime : (hov ? pal.accentDeep : pal.panel));
+            const COLORREF txtCol = (c->hasCustomFill || c->active || hov) ? RGB(0, 0, 0) : pal.text;
             const int bdr = (c->hasCustomFill && c->active) ? S(dpi, 3) : S(dpi, 2);
-            drawBrutalButton(mem, c->rc, c->label.c_str(), st->fontMono, fill, RGB(0, 0, 0), pal.border, bdr, 0, c->active, hov);
+            drawBrutalButton(mem, c->rc, c->label.c_str(), st->fontMono, fill, txtCol, pal.border, bdr, 0, c->active, hov);
             ++chipIdx;
         }
 
         SelectObject(mem, oldF);
         BitBlt(dc, 0, 0, cr.right, cr.bottom, mem, 0, 0, SRCCOPY);
-        SelectObject(mem, oldBmp);
-        DeleteObject(bmp);
-        DeleteDC(mem);
         EndPaint(hwnd, &ps);
         return 0;
     }
@@ -517,9 +575,11 @@ bool showSubtitleSettingsDialog(HWND parent, PlaybackController& controller, App
     if (y < mi.rcWork.top + S(st.dpi, 6)) y = anchorScreenPt.y + S(st.dpi, 36);
     y = std::clamp<int>(y, mi.rcWork.top + S(st.dpi, 6), (std::max)(mi.rcWork.top, mi.rcWork.bottom - st.popH - S(st.dpi, 6)));
 
+    st.targetX = x;
+    st.targetY = y;
     HWND popup = CreateWindowExW(
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW, SubPopupClass, L"",
-        WS_POPUP, x, y, st.popW, st.popH, parent, nullptr, inst, nullptr);
+        WS_POPUP, x, y + S(st.dpi, 8), st.popW, st.popH, parent, nullptr, inst, nullptr);
     if (!popup) {
         DeleteObject(st.fontBold);
         DeleteObject(st.fontMono);
@@ -530,6 +590,7 @@ bool showSubtitleSettingsDialog(HWND parent, PlaybackController& controller, App
     SetWindowLongPtrW(popup, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(subPopupProc));
     ShowWindow(popup, SW_SHOW);
     SetForegroundWindow(popup);
+    SetTimer(popup, 99, 16, nullptr);
 
     MSG msg{};
     while (!st.done && IsWindow(popup) && GetMessageW(&msg, nullptr, 0, 0) > 0) {
@@ -537,6 +598,7 @@ bool showSubtitleSettingsDialog(HWND parent, PlaybackController& controller, App
         DispatchMessageW(&msg);
     }
 
+    releaseSubBuffer(st);
     DeleteObject(st.fontBold);
     DeleteObject(st.fontMono);
     if (parent && IsWindow(parent)) SetForegroundWindow(parent);

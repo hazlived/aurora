@@ -22,7 +22,7 @@ struct AppSettings {
     int height = 760;
     bool sidebarVisible = true;
     int sidebarWidth = 276;
-    ThemeMode theme = ThemeMode::Dark;
+    ThemeMode theme = ThemeMode::Light;
     bool resumeLastPlayback = true;
     bool singleInstance = false;
     bool showTrayIcon = false;
