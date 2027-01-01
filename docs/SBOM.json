@@ -3,7 +3,7 @@
   "specVersion": "1.0",
   "product": {
     "name": "Aurora Player",
-    "version": "0.2.0",
+    "version": "1.0.0",
     "target": "win64-x86_64"
   },
   "components": [

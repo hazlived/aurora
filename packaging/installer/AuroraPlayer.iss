@@ -1,8 +1,8 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "0.2.0"
+  #define MyAppVersion "1.0.0"
 #endif
 #ifndef SourceDir
-  #define SourceDir "..\..\release\AuroraPlayer-0.2.0-win64-portable"
+  #define SourceDir "..\..\release\AuroraPlayer-1.0.0-win64-portable"
 #endif
 #ifndef OutputDir
   #define OutputDir "..\..\release"

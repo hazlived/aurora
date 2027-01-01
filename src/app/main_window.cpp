@@ -5164,7 +5164,7 @@ LRESULT MainWindow::handleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
         case CommandCheckUpdates:
             MessageBoxW(window_,
                         settings_.optInUpdateCheck
-                            ? L"Aurora Player 0.2.0 is up to date (offline/local build)."
+                            ? L"Aurora Player 1.0.0 is up to date (offline/local build)."
                             : L"Automatic update checks are disabled. Enable manual checks in Tools -> Preferences.",
                         L"Updates", MB_OK | MB_ICONINFORMATION);
             return 0;
@@ -5240,7 +5240,7 @@ LRESULT MainWindow::handleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
         case MenuExit: DestroyWindow(window_); return 0;
         case MenuToggleSidebar: toggleDrawer(); return 0;
         case MenuAbout:
-            MessageBoxW(window_, L"Aurora 0.2.0\nNative Windows Neo-Brutalist Media Player (libmpv + Direct3D 11 + FFmpeg).",
+            MessageBoxW(window_, L"Aurora 1.0.0\nNative Windows Media Player (libmpv + Direct3D 11 + FFmpeg).",
                         L"About Aurora", MB_OK | MB_ICONINFORMATION);
             return 0;
         case 5901:

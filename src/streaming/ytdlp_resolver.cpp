@@ -412,7 +412,7 @@ Result<std::filesystem::path> YtdlpResolver::ensureExecutable(const std::wstring
     const auto tempTarget = toolsDir / L"yt-dlp.exe.tmp";
     std::filesystem::remove(tempTarget, ec);
 
-    HINTERNET session = WinHttpOpen(L"AuroraPlayer/0.2.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+    HINTERNET session = WinHttpOpen(L"AuroraPlayer/1.0.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                                     WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!session) {
         return Result<std::filesystem::path>::failure(makeError(
@@ -488,7 +488,7 @@ std::string YtdlpResolver::probeHttpContentType(const std::wstring& url, int tim
     uc.dwUrlPathLength = static_cast<DWORD>(std::size(path));
     if (!WinHttpCrackUrl(url.c_str(), static_cast<DWORD>(url.size()), 0, &uc)) return {};
 
-    HINTERNET session = WinHttpOpen(L"AuroraPlayer/0.2.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+    HINTERNET session = WinHttpOpen(L"AuroraPlayer/1.0.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                                     WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!session) return {};
     const int ms = std::clamp(timeoutSeconds, 1, 10) * 1000;

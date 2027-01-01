@@ -1,4 +1,6 @@
-# Aurora Player 0.2.0 Release Notes
+# Aurora Player v1.0.0 — Official Release Notes
+
+Aurora Player **v1.0.0** is the first official production release of our native C++20 Windows desktop media player.
 
 ## Highlights
 - **Native Windows C++20 Architecture**: Pure Win32, Direct3D 11 (`libmpv`), Direct2D / DirectWrite, and Per-Monitor DPI v2 with zero browser, Electron, or WebView dependencies.
@@ -15,4 +17,4 @@
 - **Audio, Subtitles, Library & Utilities**: Rotating cover-art / geometric disc stage for all audio formats, up to `200%` Volume Boost, scroll-wheel volume, 10-band equalizer, balance, A→B repeat, audio/subtitle delay, custom Speed & Subtitle popups, SQLite media library (`winsqlite3`) with cancellable folder scanning, History, Favorites, Bookmarks, M3U/M3U8/PLS playlists, FFmpeg conversion/capture utilities, Command Palette (`Ctrl+P`), custom keybinds, per-user file associations, taskbar progress, global media keys, and tray support.
 
 ## Portable Release Contents
-- Ready to run directly after extracting `AuroraPlayer-0.2.0-win64-portable.zip` (bundles `AuroraPlayer.exe`, `libmpv-2.dll`, FFmpeg runtime DLLs & `ffmpeg.exe`/`ffprobe.exe`, `yt-dlp.exe`, GLSL shaders, and notices — no separate runtime install needed).
+- Ready to run directly after extracting `AuroraPlayer-1.0.0-win64-portable.zip` (bundles `AuroraPlayer.exe`, `libmpv-2.dll`, FFmpeg runtime DLLs & `ffmpeg.exe`/`ffprobe.exe`, `yt-dlp.exe`, GLSL shaders, and notices — no separate runtime install needed).

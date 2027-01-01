@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(AuroraPlayer VERSION 0.2.0 LANGUAGES CXX)
+project(AuroraPlayer VERSION 1.0.0 LANGUAGES CXX)
 
 if(NOT WIN32)
     message(FATAL_ERROR "Aurora Player currently targets native Windows only.")

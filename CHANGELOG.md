@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.0 — First Official Release
+
+- Graduated to official v1.0.0 production release (`AURORA_VERSION_STRING=1.0.0`).
+- Added **Liquid Glass** (Light & Dark), **Restrained Skeuomorphic** (Light & Dark), and **Minimal Studio** (Light & Dark) themes with unified Dark Mode toggle across all 4 themes and matching custom theme cursors, while keeping Neo-Brutalist Light as default.
+- Added sanctioned `yt-dlp` session authentication support (**Browser cookies** `--cookies-from-browser` and Netscape `cookies.txt` `--cookies`), proxy/User-Agent forwarding, guided retry prompt when YouTube requests session verification, hardened JSON metadata parsing (`NaN`/`Infinity`, UTF-8 BOM, line-start object scan, bounded playlists), and clean UTF-8/Windows-1252 error decoding.
+- Added YouTube storyboard sprite-sheet downloading/caching for instant seekbar hover previews, rapid-scrub catch-up, and Queue/audio thumbnail decoding via WinHTTP + WIC + in-memory FFmpeg fallback for WebP/AVIF artwork.
+
 ## 0.2.1 — Neo-Brutalist Shell, Rotating Audio Stage & UX Enhancements
 
 - Added universal URL & YouTube playback (`yt-dlp.exe` bundled + auto-bootstrap fallback, auto-resolved YouTube/Twitch/Vimeo/generic web pages and playlists across `Ctrl+U`, `+URL`, CLI/Open With, and playlists, dual video+audio stream & HTTP header wiring in `libmpv`, Content-Type sniffing for direct extensionless URLs, and cover-art fetching for audio streams).

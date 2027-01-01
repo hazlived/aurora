@@ -22,7 +22,7 @@
 
 <img src="docs/images/distribution-diagram.svg" alt="Portable Release vs Git Clone Build Comparison" width="100%">
 
-* **End Users (Download Release ZIP):** `AuroraPlayer-0.2.0-win64-portable.zip` already bundles `AuroraPlayer.exe`, `libmpv-2.dll`, every FFmpeg library and CLI tool (`avcodec-63.dll`, `avformat-63.dll`, `avfilter-12.dll`, `avdevice-63.dll`, `avutil-61.dll`, `swresample-7.dll`, `swscale-10.dll`, `ffmpeg.exe`, `ffprobe.exe`), `yt-dlp.exe`, and GLSL shaders. Extract and run directly—nothing else to install.
+* **End Users (Download Release ZIP):** `AuroraPlayer-1.0.0-win64-portable.zip` already bundles `AuroraPlayer.exe`, `libmpv-2.dll`, every FFmpeg library and CLI tool (`avcodec-63.dll`, `avformat-63.dll`, `avfilter-12.dll`, `avdevice-63.dll`, `avutil-61.dll`, `swresample-7.dll`, `swscale-10.dll`, `ffmpeg.exe`, `ffprobe.exe`), `yt-dlp.exe`, and GLSL shaders. Extract and run directly—nothing else to install.
 * **Developers (`git clone` Source Build):** Git tracks all C++20 source files, SDK headers, and `.lib` import libraries, while large runtime binaries (`avcodec-63.dll` at `104.46 MB` exceeds GitHub's `100 MB` file limit) are shipped via Releases. Simply copy those runtime files from the Release ZIP into `external/` before compiling.
 
 Settings, logs, media library database (`library.db`), thumbnails, and profiles are stored cleanly under `%APPDATA%\AuroraPlayer`.

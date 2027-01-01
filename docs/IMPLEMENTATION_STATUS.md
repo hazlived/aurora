@@ -42,4 +42,4 @@
 
 ## Phase 15 — Packaging and release
 - [x] `scripts/build.ps1`, `scripts/test.ps1`, `scripts/package.ps1`, `packaging/installer/AuroraPlayer.iss`, `THIRD_PARTY_NOTICES.txt`, `docs/SBOM.json`, `RELEASE_NOTES.md`, portable ZIP & `SHA256SUMS.txt`.
-- [ ] Optional: Install Inno Setup (`iscc.exe`) and provide a code-signing certificate if building `AuroraPlayer-0.2.0-win64-setup.exe` for public distribution, and rebuild `libmpv` with `-Dgpl=false` if strict LGPL redistribution is required (see [LICENSING.md](LICENSING.md)).
+- [ ] Optional: Install Inno Setup (`iscc.exe`) and provide a code-signing certificate if building `AuroraPlayer-1.0.0-win64-setup.exe` for public distribution, and rebuild `libmpv` with `-Dgpl=false` if strict LGPL redistribution is required (see [LICENSING.md](LICENSING.md)).
