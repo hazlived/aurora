@@ -119,7 +119,25 @@ void debugLog(const std::wstring& line) {
 }
 
 std::wstring decodeProcessOutput(const std::string& raw) {
-    return fromUtf8(raw);
+    if (raw.empty()) return {};
+    const std::wstring utf = fromUtf8(raw);
+    if (utf.find(L'\xFFFD') == std::wstring::npos) {
+        return utf;
+    }
+    // Fall back to Windows-1252 / Latin-1 when external tools emit non-UTF-8 bytes (e.g. 0x92).
+    static constexpr wchar_t kCp1252[32] = {
+        0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021,
+        0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008D, 0x017D, 0x008F,
+        0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
+        0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x0178
+    };
+    std::wstring out;
+    out.reserve(raw.size());
+    for (unsigned char ch : raw) {
+        if (ch >= 0x80 && ch <= 0x9F) out.push_back(kCp1252[ch - 0x80]);
+        else out.push_back(static_cast<wchar_t>(ch));
+    }
+    return out;
 }
 
 std::wstring quoteProcessArg(const std::wstring& arg) {

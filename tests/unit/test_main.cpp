@@ -415,8 +415,13 @@ void testStreamingCredentialsAndResolver() {
 #endif
 
     EXPECT(aurora::YtdlpResolver::quoteWin32Arg(L"simple") == L"simple");
+#ifdef _WIN32
     EXPECT(aurora::YtdlpResolver::quoteWin32Arg(L"hello world") == L"\"hello world\"");
     EXPECT(aurora::YtdlpResolver::quoteWin32Arg(L"a\"b") == L"\"a\\\"b\"");
+#else
+    EXPECT(aurora::YtdlpResolver::quoteWin32Arg(L"hello world") == L"'hello world'");
+    EXPECT(aurora::YtdlpResolver::quoteWin32Arg(L"a\"b") == L"'a\"b'");
+#endif
 
     const auto badUrlRes = aurora::YtdlpResolver::resolve(L"C:\\local.mp4", L"", 5);
     EXPECT(!badUrlRes.succeeded());

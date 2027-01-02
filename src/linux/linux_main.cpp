@@ -52,6 +52,12 @@ aurora::linux_ui::LinuxWindow* ensureMainWindow(GtkApplication* app, AppContext*
 }  // namespace
 
 int main(int argc, char** argv) {
+    for (int i = 1; i < argc; ++i) {
+        if (std::string(argv[i]) == "--version" || std::string(argv[i]) == "-v") {
+            std::printf("Aurora Player %s (Linux GTK4)\n", aurora::toUtf8(AURORA_VERSION_STRING).c_str());
+            return 0;
+        }
+    }
     ensureMpvLocale();
     aurora::Logger::initialize();
     const aurora::AppSettings bootSettings = aurora::SettingsStore().load();
