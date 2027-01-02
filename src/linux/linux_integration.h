@@ -26,6 +26,7 @@ struct MprisCallbacks {
 
 class LinuxIntegration {
 public:
+    struct Impl;
     LinuxIntegration() = default;
     ~LinuxIntegration();
 
@@ -47,7 +48,6 @@ public:
     static bool isUserDesktopEntryInstalled();
 
 private:
-    struct Impl;
     Impl* impl_ = nullptr;
 };
 

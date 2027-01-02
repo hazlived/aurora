@@ -319,8 +319,8 @@ bool showErrorDialog(GtkWindow* parent, const MediaError& err, bool offerCookieR
     gtk_label_set_xalign(GTK_LABEL(headLbl), 0.0f);
     gtk_box_append(GTK_BOX(root), headLbl);
 
-    if (!err.remediation.empty()) {
-        GtkWidget* remLbl = gtk_label_new(toUtf8(err.remediation).c_str());
+    if (!err.suggestedAction.empty()) {
+        GtkWidget* remLbl = gtk_label_new(toUtf8(err.suggestedAction).c_str());
         gtk_label_set_wrap(GTK_LABEL(remLbl), TRUE);
         gtk_label_set_xalign(GTK_LABEL(remLbl), 0.0f);
         gtk_widget_add_css_class(remLbl, "dim-label");
@@ -328,8 +328,8 @@ bool showErrorDialog(GtkWindow* parent, const MediaError& err, bool offerCookieR
     }
 
     std::ostringstream tech;
-    tech << "Error ID: " << toUtf8(err.diagnosticId) << "\n";
-    if (!err.technicalDetail.empty()) tech << toUtf8(err.technicalDetail);
+    tech << "Error ID: " << toUtf8(err.correlationId) << "\n";
+    if (!err.technicalDetails.empty()) tech << toUtf8(err.technicalDetails);
     const std::string techStr = tech.str();
 
     GtkWidget* sw = gtk_scrolled_window_new();
@@ -353,7 +353,7 @@ bool showErrorDialog(GtkWindow* parent, const MediaError& err, bool offerCookieR
         if (GdkClipboard* cb = gtk_widget_get_clipboard(cc->widget)) {
             gdk_clipboard_set_text(cb, cc->text.c_str());
         }
-    }), copyCtx, [](gpointer d, GClosure*) { delete static_cast<CopyCtx*>(d); }, G_CONNECT_DEFAULT);
+    }), copyCtx, [](gpointer d, GClosure*) { delete static_cast<CopyCtx*>(d); }, static_cast<GConnectFlags>(0));
     gtk_box_append(GTK_BOX(bar), copyBtn);
 
     if (offerCookieRetry) {
@@ -410,7 +410,7 @@ bool showOpenUrlDialog(GtkWindow* parent, AppSettings& settings, std::wstring& o
         auto* bc = static_cast<BrowseCtx*>(d);
         const std::wstring f = pickSingleFile(bc->win, "Select cookies.txt", {"*.txt"});
         if (!f.empty()) gtk_editable_set_text(GTK_EDITABLE(bc->entry), toUtf8(f).c_str());
-    }), bctx, [](gpointer d, GClosure*) { delete static_cast<BrowseCtx*>(d); }, G_CONNECT_DEFAULT);
+    }), bctx, [](gpointer d, GClosure*) { delete static_cast<BrowseCtx*>(d); }, static_cast<GConnectFlags>(0));
     gtk_box_append(GTK_BOX(cookieRow), cookieEntry);
     gtk_box_append(GTK_BOX(cookieRow), browseBtn);
     gtk_box_append(GTK_BOX(box), makeRow("Cookies file:", cookieRow));
@@ -489,7 +489,7 @@ bool showPreferencesDialog(GtkWindow* parent, AppSettings& settings,
         auto* c = static_cast<LiveThemeCtx*>(d);
         c->settings->theme = static_cast<ThemeMode>(gtk_drop_down_get_selected(GTK_DROP_DOWN(c->dd)));
         if (c->cb) c->cb();
-    }), ltCtx, [](gpointer d, GClosure*) { delete static_cast<LiveThemeCtx*>(d); }, G_CONNECT_DEFAULT);
+    }), ltCtx, [](gpointer d, GClosure*) { delete static_cast<LiveThemeCtx*>(d); }, static_cast<GConnectFlags>(0));
     g_signal_connect(darkSw, "notify::active", G_CALLBACK(+[](GObject* obj, GParamSpec*, gpointer d) {
         auto* c = static_cast<LiveThemeCtx*>(d);
         c->settings->darkMode = gtk_switch_get_active(GTK_SWITCH(obj)) != FALSE;
@@ -784,7 +784,7 @@ void showSubtitleDialog(GtkWindow* parent, PlaybackController& engine, AppSettin
             c->engine->addExternalSubtitle(f);
             if (c->cb) c->cb();
         }
-    }), ectx, [](gpointer d, GClosure*) { delete static_cast<ExtCtx*>(d); }, G_CONNECT_DEFAULT);
+    }), ectx, [](gpointer d, GClosure*) { delete static_cast<ExtCtx*>(d); }, static_cast<GConnectFlags>(0));
     gtk_box_append(GTK_BOX(root), loadBtn);
 
     GtkWidget* bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
@@ -881,7 +881,7 @@ void showVideoDialog(GtkWindow* parent, PlaybackController& engine, AppSettings&
             c->engine->setShaders(c->settings->activeShaders);
             gtk_label_set_text(GTK_LABEL(c->lbl), toUtf8(std::filesystem::path(f).filename().wstring()).c_str());
         }
-    }), sctx, [](gpointer d, GClosure*) { delete static_cast<ShaderCtx*>(d); }, G_CONNECT_DEFAULT);
+    }), sctx, [](gpointer d, GClosure*) { delete static_cast<ShaderCtx*>(d); }, static_cast<GConnectFlags>(0));
     g_signal_connect(clearShaderBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
         auto* c = static_cast<ShaderCtx*>(d);
         c->settings->activeShaders.clear();
@@ -1066,7 +1066,7 @@ void showBookmarksDialog(GtkWindow* parent, Database& db, const std::wstring& cu
                 auto* r = static_cast<RowCtx*>(d);
                 if (r->parent->jumpCb) r->parent->jumpCb(r->sec);
                 if (r->parent->st->loop) g_main_loop_quit(r->parent->st->loop);
-            }), rc, [](gpointer d, GClosure*) { delete static_cast<RowCtx*>(d); }, G_CONNECT_DEFAULT);
+            }), rc, [](gpointer d, GClosure*) { delete static_cast<RowCtx*>(d); }, static_cast<GConnectFlags>(0));
             auto* rc2 = new RowCtx{c, bm.id, bm.positionSeconds};
             g_signal_connect_data(del, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
                 auto* r = static_cast<RowCtx*>(d);
@@ -1074,7 +1074,7 @@ void showBookmarksDialog(GtkWindow* parent, Database& db, const std::wstring& cu
                 while (GtkWidget* ch = gtk_widget_get_first_child(r->parent->listBox)) {
                     gtk_list_box_remove(GTK_LIST_BOX(r->parent->listBox), ch);
                 }
-            }), rc2, [](gpointer d, GClosure*) { delete static_cast<RowCtx*>(d); }, G_CONNECT_DEFAULT);
+            }), rc2, [](gpointer d, GClosure*) { delete static_cast<RowCtx*>(d); }, static_cast<GConnectFlags>(0));
             gtk_box_append(GTK_BOX(row), l);
             gtk_box_append(GTK_BOX(row), go);
             gtk_box_append(GTK_BOX(row), del);
@@ -1104,7 +1104,7 @@ void showBookmarksDialog(GtkWindow* parent, Database& db, const std::wstring& cu
                 auto* r = static_cast<RowCtx*>(d);
                 if (r->parent->jumpCb) r->parent->jumpCb(r->sec);
                 if (r->parent->st->loop) g_main_loop_quit(r->parent->st->loop);
-            }), rc, [](gpointer d, GClosure*) { delete static_cast<RowCtx*>(d); }, G_CONNECT_DEFAULT);
+            }), rc, [](gpointer d, GClosure*) { delete static_cast<RowCtx*>(d); }, static_cast<GConnectFlags>(0));
             auto* rc2 = new RowCtx{c, bm.id, bm.positionSeconds};
             g_signal_connect_data(del, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
                 auto* r = static_cast<RowCtx*>(d);
@@ -1112,7 +1112,7 @@ void showBookmarksDialog(GtkWindow* parent, Database& db, const std::wstring& cu
                 while (GtkWidget* ch = gtk_widget_get_first_child(r->parent->listBox)) {
                     gtk_list_box_remove(GTK_LIST_BOX(r->parent->listBox), ch);
                 }
-            }), rc2, [](gpointer d, GClosure*) { delete static_cast<RowCtx*>(d); }, G_CONNECT_DEFAULT);
+            }), rc2, [](gpointer d, GClosure*) { delete static_cast<RowCtx*>(d); }, static_cast<GConnectFlags>(0));
             gtk_box_append(GTK_BOX(row), l);
             gtk_box_append(GTK_BOX(row), go);
             gtk_box_append(GTK_BOX(row), del);
@@ -1183,7 +1183,7 @@ void showUtilitiesDialog(GtkWindow* parent, const std::wstring& currentSource, d
     GtkWidget* runBtn = gtk_button_new_with_label("Start Task");
     gtk_widget_add_css_class(runBtn, "suggested-action");
     GtkWidget* closeBtn = gtk_button_new_with_label("Close");
-    g_signal_connect(runBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+    const auto onRunClicked = +[](GtkButton*, gpointer d) {
         auto* c = static_cast<UtilCtx*>(d);
         if (c->runner->isRunning()) return;
         const guint idx = gtk_drop_down_get_selected(GTK_DROP_DOWN(c->dd));
@@ -1206,7 +1206,7 @@ void showUtilitiesDialog(GtkWindow* parent, const std::wstring& currentSource, d
         gtk_label_set_text(GTK_LABEL(c->lbl), "Running ffmpeg...");
         c->runner->start(req, [c](const MediaTaskProgress& p) {
             struct Update { UtilCtx* c; MediaTaskProgress p; };
-            g_idle_add(+[](gpointer ud) -> gboolean {
+            auto onIdle = +[](gpointer ud) -> gboolean {
                 auto* u = static_cast<Update*>(ud);
                 gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(u->c->prog), std::clamp(u->p.progressPercent / 100.0, 0.0, 1.0));
                 if (u->p.finished) {
@@ -1215,9 +1215,11 @@ void showUtilitiesDialog(GtkWindow* parent, const std::wstring& currentSource, d
                 }
                 delete u;
                 return G_SOURCE_REMOVE;
-            }, new Update{c, p});
+            };
+            g_idle_add(onIdle, new Update{c, p});
         });
-    }), &uctx);
+    };
+    g_signal_connect(runBtn, "clicked", G_CALLBACK(onRunClicked), &uctx);
     g_signal_connect(closeBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
         auto* s = static_cast<ModalLoopState*>(d);
         if (s->loop) g_main_loop_quit(s->loop);
@@ -1440,7 +1442,7 @@ void showSpeedDialog(GtkWindow* parent, double currentRate, const std::function<
         g_signal_connect_data(b, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
             auto* pbPtr = static_cast<PBtn*>(d);
             gtk_spin_button_set_value(GTK_SPIN_BUTTON(pbPtr->rctx->spin), pbPtr->val);
-        }), pb, [](gpointer d, GClosure*) { delete static_cast<PBtn*>(d); }, G_CONNECT_DEFAULT);
+        }), pb, [](gpointer d, GClosure*) { delete static_cast<PBtn*>(d); }, static_cast<GConnectFlags>(0));
         gtk_box_append(GTK_BOX(presetRow), b);
     }
     gtk_box_append(GTK_BOX(root), presetRow);
@@ -1516,7 +1518,7 @@ int showCommandPaletteDialog(GtkWindow* parent, const AppSettings& settings) {
                 b->st->resultCode = b->cmd;
                 b->st->accepted = true;
                 if (b->st->loop) g_main_loop_quit(b->st->loop);
-            }), bd, [](gpointer d, GClosure*) { delete static_cast<BData*>(d); }, G_CONNECT_DEFAULT);
+            }), bd, [](gpointer d, GClosure*) { delete static_cast<BData*>(d); }, static_cast<GConnectFlags>(0));
             gtk_list_box_append(GTK_LIST_BOX(ctx->lb), btn);
         }
     };
@@ -1541,7 +1543,7 @@ int showCommandPaletteDialog(GtkWindow* parent, const AppSettings& settings) {
                 b->st->resultCode = b->cmd;
                 b->st->accepted = true;
                 if (b->st->loop) g_main_loop_quit(b->st->loop);
-            }), bd, [](gpointer d, GClosure*) { delete static_cast<BData*>(d); }, G_CONNECT_DEFAULT);
+            }), bd, [](gpointer d, GClosure*) { delete static_cast<BData*>(d); }, static_cast<GConnectFlags>(0));
             gtk_list_box_append(GTK_LIST_BOX(ctx->lb), btn);
         }
     }};

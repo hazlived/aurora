@@ -89,7 +89,6 @@ int main(int argc, char** argv) {
 
     g_signal_connect(app, "shutdown", G_CALLBACK(+[](GtkApplication*, gpointer userData) {
         static_cast<AppContext*>(userData)->mainWindow.reset();
-        aurora::Logger::shutdown();
     }), &ctx);
 
     const int status = g_application_run(G_APPLICATION(app), argc, argv);

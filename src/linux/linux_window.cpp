@@ -1,5 +1,6 @@
 #include "linux_window.h"
 #include "linux_dialogs.h"
+#include "../engine/mpv_playback_engine.h"
 #include "../media/media_source.h"
 #include "../platform/platform.h"
 #include "../streaming/ytdlp_resolver.h"
@@ -122,7 +123,7 @@ std::string toUpperAscii(std::string s) {
 }  // namespace
 
 LinuxWindow::LinuxWindow(GtkApplication* app) : app_(app) {
-    controller_ = std::make_unique<PlaybackController>();
+    controller_ = std::make_unique<PlaybackController>(std::make_unique<MpvPlaybackEngine>());
 }
 
 LinuxWindow::~LinuxWindow() {
@@ -236,7 +237,7 @@ bool LinuxWindow::create() {
             } else {
                 c->self->dispatchCommand(c->cmd);
             }
-        }), ac, [](gpointer d, GClosure*) { delete static_cast<ActCtx*>(d); }, G_CONNECT_DEFAULT);
+        }), ac, [](gpointer d, GClosure*) { delete static_cast<ActCtx*>(d); }, static_cast<GConnectFlags>(0));
         g_action_map_add_action(G_ACTION_MAP(window_), G_ACTION(sa));
         g_object_unref(sa);
     }
@@ -359,7 +360,7 @@ bool LinuxWindow::create() {
     g_signal_connect_data(splitDrag, "drag-begin", G_CALLBACK(+[](GtkGestureDrag*, double, double, gpointer d) {
         auto* c = static_cast<SplitCtx*>(d);
         c->startW = c->self->drawerWidth_;
-    }), spCtx, [](gpointer d, GClosure*) { delete static_cast<SplitCtx*>(d); }, G_CONNECT_DEFAULT);
+    }), spCtx, [](gpointer d, GClosure*) { delete static_cast<SplitCtx*>(d); }, static_cast<GConnectFlags>(0));
     g_signal_connect(splitDrag, "drag-update", G_CALLBACK(+[](GtkGestureDrag*, double dx, double, gpointer d) {
         auto* c = static_cast<SplitCtx*>(d);
         c->self->drawerWidth_ = std::clamp(c->startW - static_cast<int>(dx), 200, 480);
@@ -512,7 +513,7 @@ bool LinuxWindow::create() {
                 }
             }
             (void)width;
-        }), mctx, [](gpointer d, GClosure*) { delete static_cast<MotionCtx*>(d); }, G_CONNECT_DEFAULT);
+        }), mctx, [](gpointer d, GClosure*) { delete static_cast<MotionCtx*>(d); }, static_cast<GConnectFlags>(0));
         g_signal_connect(motion, "leave", G_CALLBACK(+[](GtkEventControllerMotion*, gpointer d) {
             auto* c = static_cast<MotionCtx*>(d);
             c->self->hoverZone_ = HitNone;
@@ -805,8 +806,8 @@ void LinuxWindow::onEngineWakeup() {
         }
     } else if (now == PlaybackState::Error) {
         const MediaError err = controller_->lastError();
-        if (err.category == MediaErrorCategory::InvalidSource || !err.userMessage.empty()) {
-            const bool botBlock = err.technicalDetail.find(L"Sign in to confirm") != std::wstring::npos ||
+        if (err.code == MediaErrorCode::InvalidSource || err.code == MediaErrorCode::AuthenticationFailed || !err.userMessage.empty()) {
+            const bool botBlock = err.technicalDetails.find(L"Sign in to confirm") != std::wstring::npos ||
                                   err.userMessage.find(L"cookies") != std::wstring::npos;
             if (showErrorDialog(window_, err, botBlock)) {
                 dispatchCommand(CommandOpenUrl);
@@ -960,7 +961,7 @@ void LinuxWindow::openSingleSourceAsync(const std::wstring& url, bool autoPlay) 
             if (self->destroyed_) { delete done; return G_SOURCE_REMOVE; }
 
             if (!done->res.succeeded()) {
-                const bool botBlock = done->res.error.technicalDetail.find(L"Sign in to confirm") != std::wstring::npos ||
+                const bool botBlock = done->res.error.technicalDetails.find(L"Sign in to confirm") != std::wstring::npos ||
                                       done->res.error.userMessage.find(L"cookies") != std::wstring::npos;
                 if (showErrorDialog(self->window_, done->res.error, botBlock)) {
                     std::wstring retryUrl = done->origUrl;
