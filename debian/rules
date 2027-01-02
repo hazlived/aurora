@@ -6,3 +6,6 @@ export DEB_BUILD_MAINT_OPTIONS = hardening=+all
 
 override_dh_auto_configure:
 	dh_auto_configure -- -DCMAKE_BUILD_TYPE=Release -DAURORA_BUILD_TESTS=OFF
+
+override_dh_auto_test:
+	@echo "Skipping dh_auto_test when AURORA_BUILD_TESTS=OFF (tests verified via scripts/test-linux.sh)."
