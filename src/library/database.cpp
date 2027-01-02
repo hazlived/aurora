@@ -1,9 +1,15 @@
 #include "database.h"
+#include "../platform/platform.h"
 #include "../utilities/logger.h"
 #include "../utilities/string_utils.h"
 
-#include <windows.h>
+#ifdef _WIN32
 #include <winsqlite/winsqlite3.h>
+#else
+#include <sqlite3.h>
+#endif
+#include <chrono>
+#include <ctime>
 #include <filesystem>
 #include <unordered_map>
 
@@ -18,11 +24,17 @@ struct StmtGuard {
 };
 
 std::wstring utcNowIso8601() {
-    SYSTEMTIME st{};
-    GetSystemTime(&st);
+    const std::time_t tt = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+    std::tm tmUtc{};
+#ifdef _WIN32
+    gmtime_s(&tmUtc, &tt);
+#else
+    gmtime_r(&tt, &tmUtc);
+#endif
     wchar_t buf[32]{};
-    std::swprintf(buf, std::size(buf), L"%04u-%02u-%02uT%02u:%02u:%02u",
-                  st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+    std::swprintf(buf, std::size(buf), L"%04d-%02d-%02dT%02d:%02d:%02d",
+                  tmUtc.tm_year + 1900, tmUtc.tm_mon + 1, tmUtc.tm_mday,
+                  tmUtc.tm_hour, tmUtc.tm_min, tmUtc.tm_sec);
     return buf;
 }
 
@@ -44,12 +56,7 @@ VoidResult Database::open(const std::filesystem::path& dbPath) {
     close();
     std::filesystem::path target = dbPath;
     if (target.empty()) {
-        wchar_t appData[MAX_PATH]{};
-        const DWORD len = GetEnvironmentVariableW(L"APPDATA", appData, MAX_PATH);
-        if (len == 0 || len >= MAX_PATH) {
-            return VoidResult::failure(makeError(MediaErrorCode::DatabaseError, L"APPDATA is unavailable for library database."));
-        }
-        target = std::filesystem::path(appData) / L"AuroraPlayer" / L"library.db";
+        target = platform::dataDir() / L"library.db";
     }
     std::error_code ec;
     std::filesystem::create_directories(target.parent_path(), ec);

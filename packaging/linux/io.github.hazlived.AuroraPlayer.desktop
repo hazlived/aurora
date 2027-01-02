@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Aurora
+GenericName=Media Player
+Comment=Fast, lightweight libmpv media player for video, audio, and streams
+Exec=aurora-player %U
+Icon=aurora-player
+Terminal=false
+Categories=AudioVideo;Video;Audio;Player;
+Keywords=video;audio;player;mpv;stream;youtube;
+StartupNotify=true
+StartupWMClass=io.github.hazlived.AuroraPlayer
+MimeType=video/mp4;video/x-matroska;video/webm;video/x-msvideo;video/quicktime;video/x-flv;video/mp2t;audio/mpeg;audio/flac;audio/aac;audio/ogg;audio/opus;audio/x-wav;audio/mp4;audio/x-mpegurl;application/x-mpegURL;application/vnd.apple.mpegurl;

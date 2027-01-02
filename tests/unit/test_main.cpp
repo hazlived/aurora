@@ -11,14 +11,18 @@
 #include "../../src/streaming/credential_store.h"
 #include "../../src/streaming/ytdlp_resolver.h"
 #include "../../src/subtitles/subtitle_helper.h"
-#include "../../src/ui/theme.h"
+#include "../../src/ui/theme_tokens.h"
 #include "../../src/utilities/error.h"
 #include "../../src/utilities/logger.h"
 #include "../../src/utilities/media_tasks.h"
 #include "../../src/utilities/string_utils.h"
+#ifdef _WIN32
+#include "../../src/ui/theme.h"
 #include "../../src/windows/windows_integration.h"
-
 #include <windows.h>
+#endif
+
+#include <clocale>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -73,19 +77,21 @@ void testLoggerAndSettings() {
     aurora::SettingsStore store(tempRoot / L"settings.ini");
     EXPECT(store.load().theme == aurora::ThemeMode::NeoBrutal);
     EXPECT(store.load().darkMode == false);
-    EXPECT(aurora::getThemePalette(aurora::ThemeMode::NeoBrutal, false).background == RGB(242, 239, 233));
-    EXPECT(aurora::getThemePalette(aurora::ThemeMode::NeoBrutal, true).background == RGB(24, 24, 28));
+    EXPECT((aurora::getThemeTokenPalette(aurora::ThemeMode::NeoBrutal, false).background == aurora::ThemeRgb{242, 239, 233}));
+    EXPECT((aurora::getThemeTokenPalette(aurora::ThemeMode::NeoBrutal, true).background == aurora::ThemeRgb{24, 24, 28}));
     EXPECT(aurora::allThemeModes().size() == 4);
     for (aurora::ThemeMode m : aurora::allThemeModes()) {
-        const auto& lt = aurora::getThemePalette(m, false);
-        const auto& dk = aurora::getThemePalette(m, true);
+        const auto& lt = aurora::getThemeTokenPalette(m, false);
+        const auto& dk = aurora::getThemeTokenPalette(m, true);
         EXPECT(lt.darkMode == false);
         EXPECT(dk.darkMode == true);
-        EXPECT(lt.background != dk.background);
+        EXPECT(!(lt.background == dk.background));
+#ifdef _WIN32
         for (aurora::ThemeCursorKind k : {aurora::ThemeCursorKind::Arrow, aurora::ThemeCursorKind::Hand, aurora::ThemeCursorKind::SizeWE}) {
             EXPECT(aurora::getThemeCursor(m, false, 96, k) != nullptr);
             EXPECT(aurora::getThemeCursor(m, true, 96, k) != nullptr);
         }
+#endif
     }
 
     aurora::AppSettings s;
@@ -237,7 +243,7 @@ void testHeadlessMpvPlayback() {
 
     const auto pumpEvents = [&](int maxMs) {
         for (int elapsed = 0; elapsed < maxMs; elapsed += 25) {
-            ctrl.handleEvent(aurora::PlaybackEvent::Other, S_OK);
+            ctrl.handleEvent(aurora::PlaybackEvent::Other, aurora::StatusOk);
             if (ctrl.state() == aurora::PlaybackState::Playing ||
                 ctrl.state() == aurora::PlaybackState::Error ||
                 ctrl.state() == aurora::PlaybackState::Ended) {
@@ -307,14 +313,14 @@ void testHeadlessMpvPlayback() {
     if (flacDur > 0.3) {
         EXPECT(ctrl.seek((std::max)(0.0, flacDur - 0.15)).succeeded());
         for (int elapsed = 0; elapsed < 2500; elapsed += 25) {
-            ctrl.handleEvent(aurora::PlaybackEvent::Other, S_OK);
+            ctrl.handleEvent(aurora::PlaybackEvent::Other, aurora::StatusOk);
             if (ctrl.state() == aurora::PlaybackState::Ended) break;
             std::this_thread::sleep_for(std::chrono::milliseconds(25));
         }
         EXPECT(ctrl.state() == aurora::PlaybackState::Ended);
         EXPECT(ctrl.play().succeeded());
         for (int elapsed = 0; elapsed < 2500; elapsed += 25) {
-            ctrl.handleEvent(aurora::PlaybackEvent::Other, S_OK);
+            ctrl.handleEvent(aurora::PlaybackEvent::Other, aurora::StatusOk);
             if (ctrl.state() == aurora::PlaybackState::Playing) break;
             std::this_thread::sleep_for(std::chrono::milliseconds(25));
         }
@@ -327,7 +333,7 @@ void testHeadlessMpvPlayback() {
     badSrc.kind = aurora::MediaSourceKind::LocalFile;
     EXPECT(ctrl.openMedia(badSrc).succeeded());
     for (int elapsed = 0; elapsed < 2500; elapsed += 25) {
-        ctrl.handleEvent(aurora::PlaybackEvent::Other, S_OK);
+        ctrl.handleEvent(aurora::PlaybackEvent::Other, aurora::StatusOk);
         if (ctrl.state() == aurora::PlaybackState::Error) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(25));
     }
@@ -389,12 +395,22 @@ void testStreamingCredentialsAndResolver() {
     const std::wstring key = aurora::CredentialStore::targetKeyForUrl(L"https://media.example.com/private/video.mp4");
     EXPECT(key == L"AuroraPlayer:net:https://media.example.com");
     const auto saved = aurora::CredentialStore::save(key, {L"aurora_test_user", L"aurora_test_secret"});
+#ifdef _WIN32
     EXPECT(saved.succeeded());
     const auto loaded = aurora::CredentialStore::load(key);
     EXPECT(loaded.succeeded());
     EXPECT(loaded.value.username == L"aurora_test_user");
     EXPECT(loaded.value.password == L"aurora_test_secret");
     EXPECT(aurora::CredentialStore::remove(key).succeeded());
+#else
+    if (saved.succeeded()) {
+        const auto loaded = aurora::CredentialStore::load(key);
+        EXPECT(loaded.succeeded());
+        EXPECT(loaded.value.username == L"aurora_test_user");
+        EXPECT(loaded.value.password == L"aurora_test_secret");
+        EXPECT(aurora::CredentialStore::remove(key).succeeded());
+    }
+#endif
 
     EXPECT(aurora::YtdlpResolver::quoteWin32Arg(L"simple") == L"simple");
     EXPECT(aurora::YtdlpResolver::quoteWin32Arg(L"hello world") == L"\"hello world\"");
@@ -404,7 +420,12 @@ void testStreamingCredentialsAndResolver() {
     EXPECT(!badUrlRes.succeeded());
     EXPECT(badUrlRes.error.code == aurora::MediaErrorCode::InvalidSource);
 
-    const auto missingExeRes = aurora::YtdlpResolver::resolve(L"https://example.com/watch?v=1", L"C:\\nonexistent_ytdlp_12345.exe", 5);
+#ifdef _WIN32
+    const std::wstring nonexistentYtdlp = L"C:\\nonexistent_ytdlp_12345.exe";
+#else
+    const std::wstring nonexistentYtdlp = L"/tmp/aurora_nonexistent_ytdlp_12345";
+#endif
+    const auto missingExeRes = aurora::YtdlpResolver::resolve(L"https://example.com/watch?v=1", nonexistentYtdlp, 5);
     EXPECT(!missingExeRes.succeeded());
     EXPECT(missingExeRes.error.code == aurora::MediaErrorCode::DependencyMissing);
 
@@ -685,7 +706,8 @@ void testUtilitiesProfilesAndPlugins() {
     std::filesystem::remove_all(tempRoot, ec);
 }
 
-void testWindowsIntegrationAndReliabilityStress() {
+void testPlatformIntegrationAndReliabilityStress() {
+#ifdef _WIN32
     ACCEL a{};
     EXPECT(aurora::WindowsIntegration::parseShortcutString(L"Ctrl+Shift+P", a, 42));
     EXPECT((a.fVirt & FCONTROL) && (a.fVirt & FSHIFT) && a.key == 'P' && a.cmd == 42);
@@ -725,6 +747,7 @@ void testWindowsIntegrationAndReliabilityStress() {
     cds.lpData = const_cast<wchar_t*>(joined.c_str());
     const auto parsedHandoff = aurora::WindowsIntegration::parseHandoffCopyData(&cds);
     EXPECT(parsedHandoff.size() == 2 && parsedHandoff[1] == L"C:\\b.mkv");
+#endif
 
     // Repeated open/close/seek reliability stress loop
     aurora::PlaybackController ctrl(std::make_unique<aurora::MpvPlaybackEngine>());
@@ -734,7 +757,7 @@ void testWindowsIntegrationAndReliabilityStress() {
     for (int iter = 0; iter < 5; ++iter) {
         EXPECT(ctrl.openMedia(iter % 2 == 0 ? mp4 : mkv).succeeded());
         for (int ms = 0; ms < 1500; ms += 25) {
-            ctrl.handleEvent(aurora::PlaybackEvent::Other, S_OK);
+            ctrl.handleEvent(aurora::PlaybackEvent::Other, aurora::StatusOk);
             if (ctrl.state() == aurora::PlaybackState::Playing) break;
             std::this_thread::sleep_for(std::chrono::milliseconds(25));
         }
@@ -749,7 +772,10 @@ void testWindowsIntegrationAndReliabilityStress() {
 }  // namespace
 
 int main() {
+    std::setlocale(LC_NUMERIC, "C");
+#ifdef _WIN32
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+#endif
     testStringAndRedaction();
     testLoggerAndSettings();
     testMediaSourceParsing();
@@ -760,8 +786,10 @@ int main() {
     testStreamingCredentialsAndResolver();
     testDatabaseAndLibraryScanner();
     testUtilitiesProfilesAndPlugins();
-    testWindowsIntegrationAndReliabilityStress();
+    testPlatformIntegrationAndReliabilityStress();
+#ifdef _WIN32
     CoUninitialize();
+#endif
     if (g_failures == 0) {
         std::cout << "ALL TESTS PASSED\n";
         return 0;

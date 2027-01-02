@@ -128,16 +128,39 @@ Launch directly from `.\build\windows-msvc-release\AuroraPlayer.exe`.
 
 ---
 
+## <img src="docs/images/ico-build.svg" width="24" height="24" align="absmiddle" alt="Linux Build"> Linux Support (Debian / Ubuntu / Kali)
+
+Aurora runs natively on **Debian 12/13**, **Ubuntu 22.04/24.04+**, **Kali Linux**, **Linux Mint**, and **Pop!\_OS** using **GTK 4 + Cairo/Pango**, `libmpv` OpenGL (`GtkGLArea` on Wayland &amp; X11), **MPRIS2** (`GDBus` media keys), and `libsecret`.
+
+```bash
+sudo apt update && sudo apt install -y \
+  build-essential cmake ninja-build pkg-config debhelper devscripts dpkg-dev \
+  libmpv-dev libgtk-4-dev libcairo2-dev libpango1.0-dev libepoxy-dev \
+  libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev \
+  libsqlite3-dev libcurl4-openssl-dev libsecret-1-dev ffmpeg yt-dlp xvfb
+
+chmod +x scripts/build-linux.sh scripts/test-linux.sh scripts/package-deb.sh debian/rules
+./scripts/test-linux.sh Release
+./scripts/package-deb.sh release/linux
+sudo apt install ./release/linux/aurora-player_*.deb
+```
+
+Launch from your desktop launcher (`Aurora`) or run `aurora-player` from the terminal. Full details in [Building Guide](docs/BUILDING.md).
+
+---
+
 ## <img src="docs/images/ico-folder.svg" width="24" height="24" align="absmiddle" alt="Structure"> Repository Layout &amp; Docs
 
 ```text
 aurora/
 ├── assets/          # Application icon and sample mpv GLSL hook shaders
+├── debian/          # Debian/Ubuntu/Kali native .deb packaging rules & control metadata
+├── docker/          # Multi-distro Debian/Ubuntu/Kali verification Dockerfiles
 ├── docs/            # Architecture, building, licensing, testing, screenshots, and user guide
-├── external/        # Bundled libmpv & FFmpeg SDK headers and .lib import libraries
-├── packaging/       # Portable README and Inno Setup installer definition
-├── scripts/         # PowerShell build, CTest, smoke-playback, and packaging scripts
-├── src/             # C++20 Win32 / Direct3D 11 / libmpv / FFmpeg / SQLite codebase
+├── external/        # Bundled Windows libmpv & FFmpeg SDK headers and .lib import libraries
+├── packaging/       # Portable Windows notes, Inno Setup, Linux .desktop & AppStream metainfo
+├── scripts/         # Windows PowerShell & Linux bash build, test, and .deb packaging scripts
+├── src/             # C++20 Win32 (D3D11) & Linux (GTK4/Cairo/OpenGL) libmpv codebase
 └── tests/           # Unit/integration tests, media fixtures, and HTTP/HLS streaming tests
 ```
 

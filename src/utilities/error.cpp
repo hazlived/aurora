@@ -42,7 +42,7 @@ MediaError makeError(MediaErrorCode code,
                      std::wstring userMessage,
                      std::wstring technicalDetails,
                      std::wstring suggestedAction,
-                     HRESULT nativeCode) {
+                     PlatformStatus nativeCode) {
     MediaError err;
     err.code = code;
     err.nativeCode = nativeCode;
@@ -64,7 +64,9 @@ MediaError mapMpvError(int mpvError, std::wstring context, std::wstring logSnipp
     if (!logSnippet.empty()) {
         details += L"\n" + logSnippet;
     }
-    const HRESULT hr = mpvError < 0 ? HRESULT_FROM_WIN32(static_cast<DWORD>(-mpvError)) : E_FAIL;
+    const PlatformStatus statusCode = mpvError < 0 ? static_cast<PlatformStatus>(mpvError) : StatusFail;
+    const PlatformStatus nomemCode = static_cast<PlatformStatus>(0x8007000E);
+    const PlatformStatus invArgCode = static_cast<PlatformStatus>(0x80070057);
 
     switch (mpvError) {
     case MPV_ERROR_LOADING_FAILED:
@@ -72,37 +74,37 @@ MediaError mapMpvError(int mpvError, std::wstring context, std::wstring logSnipp
                          L"The media source could not be loaded.",
                          details,
                          L"Verify the file exists, is not corrupted, or check network connectivity and URL validity.",
-                         hr);
+                         statusCode);
     case MPV_ERROR_UNKNOWN_FORMAT:
         return makeError(MediaErrorCode::UnsupportedFormat,
                          L"The container or stream format is unrecognized or unsupported.",
                          details,
-                         L"Check the file with Media Information or try remuxing it with Tools → Convert / Remux.",
-                         hr);
+                         L"Check the file with Media Information or try remuxing it with Tools -> Convert / Remux.",
+                         statusCode);
     case MPV_ERROR_UNSUPPORTED:
         return makeError(MediaErrorCode::UnsupportedCodec,
                          L"This media uses an unsupported codec or feature.",
                          details,
                          L"Try software decoding in Video Adjustments or inspect the stream codecs in Media Information.",
-                         hr);
+                         statusCode);
     case MPV_ERROR_AO_INIT_FAILED:
         return makeError(MediaErrorCode::AudioOutputFailure,
                          L"Audio output device initialization failed.",
                          details,
-                         L"Check your Windows audio output device in Audio → Audio Tracks & Output.",
-                         hr);
+                         L"Check your audio output device in Audio -> Audio Tracks & Output.",
+                         statusCode);
     case MPV_ERROR_VO_INIT_FAILED:
         return makeError(MediaErrorCode::RendererFailure,
                          L"Video renderer initialization failed.",
                          details,
                          L"Try switching hardware decoding to Software (No) in Video Adjustments.",
-                         hr);
+                         statusCode);
     case MPV_ERROR_NOMEM:
         return makeError(MediaErrorCode::DecoderFailure,
                          L"Insufficient memory to decode or render this media.",
                          details,
                          L"Close other applications or lower the network cache size in Preferences.",
-                         E_OUTOFMEMORY);
+                         nomemCode);
     case MPV_ERROR_INVALID_PARAMETER:
     case MPV_ERROR_OPTION_ERROR:
     case MPV_ERROR_OPTION_FORMAT:
@@ -111,13 +113,13 @@ MediaError mapMpvError(int mpvError, std::wstring context, std::wstring logSnipp
                          L"Invalid playback parameter or option.",
                          details,
                          L"Reset modified video/audio filters or shader settings to defaults.",
-                         E_INVALIDARG);
+                         invArgCode);
     default:
         return makeError(MediaErrorCode::Unknown,
                          L"Playback encountered an unexpected error.",
                          details,
-                         L"Open Tools → Diagnostics / Logs for detailed troubleshooting information.",
-                         hr);
+                         L"Open Tools -> Diagnostics / Logs for detailed troubleshooting information.",
+                         statusCode);
     }
 }
 

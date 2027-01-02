@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.hazlived.AuroraPlayer</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Aurora</name>
+  <summary>Fast, lightweight native libmpv media player</summary>
+  <description>
+    <p>
+      Aurora Player is a native C++20 and GTK 4 desktop media player powered by
+      libmpv and FFmpeg. It supports local video and audio libraries, YouTube and
+      network streams via yt-dlp with session cookie support, GLSL shaders,
+      MPRIS2 media keys, and four selectable themes in light and dark modes.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.hazlived.AuroraPlayer.desktop</launchable>
+  <url type="homepage">https://github.com/hazlived/aurora</url>
+  <provides>
+    <binary>aurora-player</binary>
+  </provides>
+  <categories>
+    <category>AudioVideo</category>
+    <category>Video</category>
+    <category>Player</category>
+  </categories>
+</component>

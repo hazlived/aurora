@@ -1,0 +1,7 @@
+aurora-player (1.0.0-1) unstable; urgency=medium
+
+  * Initial Debian/Ubuntu/Kali Linux release with GTK4 + Cairo UI,
+    libmpv OpenGL video presentation, MPRIS2 desktop integration,
+    four light/dark themes, yt-dlp streaming/cookies, and SQLite library.
+
+ -- Aurora Player Maintainers <maintainers@example.invalid>  Fri, 01 Jan 2027 17:30:00 +0000

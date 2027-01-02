@@ -2,7 +2,11 @@
 #include "../utilities/logger.h"
 #include "../utilities/string_utils.h"
 
+#ifdef _WIN32
 #include <mpv/render_d3d11.h>
+#else
+#include <mpv/render_gl.h>
+#endif
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -14,8 +18,23 @@
 namespace aurora {
 namespace {
 
+#ifdef _WIN32
 constexpr UINT WakeupMessage = WM_APP + 1;
 constexpr UINT RenderMessage = WM_APP + 2;
+#endif
+constexpr PlatformStatus StatusInvalidArg = static_cast<PlatformStatus>(0x80070057);
+constexpr PlatformStatus StatusOutOfMemory = static_cast<PlatformStatus>(0x8007000E);
+constexpr PlatformStatus StatusUnexpected = static_cast<PlatformStatus>(0x8000FFFF);
+
+#ifndef _WIN32
+struct GlLoaderBox {
+    std::function<void*(const char*)> fn;
+};
+void* mpvGlGetProc(void* ctx, const char* name) {
+    auto* box = static_cast<GlLoaderBox*>(ctx);
+    return (box && box->fn && name) ? box->fn(name) : nullptr;
+}
+#endif
 
 std::wstring stringProperty(mpv_handle* player, const char* name) {
     if (!player) return {};
@@ -118,10 +137,22 @@ std::string formatColorArgbToMpv(const std::wstring& hex) {
 
 MpvPlaybackEngine::~MpvPlaybackEngine() { shutdown(); }
 
-PlaybackResult MpvPlaybackEngine::initialize(HWND videoWindow, HWND eventWindow) {
+PlaybackResult MpvPlaybackEngine::initialize(void* videoWindow, void* eventWindow) {
+    EngineRenderHost h;
+    h.nativeVideoWindow = videoWindow;
+    h.nativeEventWindow = eventWindow;
+#ifndef _WIN32
+    h.useOpenGl = (videoWindow != nullptr || eventWindow != nullptr);
+#endif
+    return initializeHost(h);
+}
+
+PlaybackResult MpvPlaybackEngine::initializeHost(const EngineRenderHost& host) {
     if (player_) return PlaybackResult::success();
-    videoWindow_ = videoWindow;
-    eventWindow_ = eventWindow;
+    host_ = host;
+#ifdef _WIN32
+    videoWindow_ = static_cast<HWND>(host_.nativeVideoWindow);
+    eventWindow_ = static_cast<HWND>(host_.nativeEventWindow);
     headlessMode_ = (videoWindow_ == nullptr);
 
     if (!headlessMode_) {
@@ -133,6 +164,9 @@ PlaybackResult MpvPlaybackEngine::initialize(HWND videoWindow, HWND eventWindow)
             return swapResult;
         }
     }
+#else
+    headlessMode_ = (!host_.useOpenGl && host_.nativeVideoWindow == nullptr);
+#endif
 
     player_ = mpv_create();
     if (!player_) {
@@ -142,11 +176,15 @@ PlaybackResult MpvPlaybackEngine::initialize(HWND videoWindow, HWND eventWindow)
             L"libmpv could not create a playback instance.",
             L"mpv_create() returned null.",
             {},
-            E_OUTOFMEMORY));
+            StatusOutOfMemory));
     }
 
     const char* voValue = headlessMode_ ? "null" : "libmpv";
+#ifdef _WIN32
     const char* aoValue = headlessMode_ ? "null" : "wasapi";
+#else
+    const char* aoValue = headlessMode_ ? "null" : "pipewire,pulse,alsa";
+#endif
     const struct {
         const char* name;
         const char* value;
@@ -190,6 +228,7 @@ PlaybackResult MpvPlaybackEngine::initialize(HWND videoWindow, HWND eventWindow)
 
     mpv_request_log_messages(player_, "warn");
 
+#ifdef _WIN32
     if (!headlessMode_) {
         char api[] = MPV_RENDER_API_TYPE_D3D11;
         mpv_d3d11_init_params d3dParams{device_.Get()};
@@ -207,9 +246,14 @@ PlaybackResult MpvPlaybackEngine::initialize(HWND videoWindow, HWND eventWindow)
         mpv_render_context_set_update_callback(renderContext_, &MpvPlaybackEngine::onRenderUpdate, this);
     }
 
-    if (eventWindow_) {
+    if (eventWindow_ || host_.onWakeupCallback) {
         mpv_set_wakeup_callback(player_, &MpvPlaybackEngine::onWakeup, this);
     }
+#else
+    if (host_.onWakeupCallback) {
+        mpv_set_wakeup_callback(player_, &MpvPlaybackEngine::onWakeup, this);
+    }
+#endif
     mpv_observe_property(player_, 1, "pause", MPV_FORMAT_FLAG);
     mpv_observe_property(player_, 2, "paused-for-cache", MPV_FORMAT_FLAG);
     mpv_observe_property(player_, 3, "track-list/count", MPV_FORMAT_INT64);
@@ -218,6 +262,65 @@ PlaybackResult MpvPlaybackEngine::initialize(HWND videoWindow, HWND eventWindow)
     return PlaybackResult::success();
 }
 
+PlaybackResult MpvPlaybackEngine::initializeOpenGl(const std::function<void*(const char*)>& getProcAddress) {
+#ifdef _WIN32
+    (void)getProcAddress;
+    return PlaybackResult::success();
+#else
+    if (!player_) {
+        return PlaybackResult::failure(makeError(MediaErrorCode::InvalidSource, L"Playback engine is not initialized.", {}, {}, StatusUnexpected));
+    }
+    if (renderContext_) return PlaybackResult::success();
+    GlLoaderBox box{getProcAddress};
+    mpv_opengl_init_params glParams{mpvGlGetProc, &box};
+    mpv_render_param params[] = {
+        {MPV_RENDER_PARAM_API_TYPE, const_cast<char*>(MPV_RENDER_API_TYPE_OPENGL)},
+        {MPV_RENDER_PARAM_OPENGL_INIT_PARAMS, &glParams},
+        {MPV_RENDER_PARAM_INVALID, nullptr}
+    };
+    const int rc = mpv_render_context_create(&renderContext_, player_, params);
+    if (rc < 0) {
+        return PlaybackResult::failure(mapMpvError(rc, L"mpv_render_context_create (OpenGL)"));
+    }
+    mpv_render_context_set_update_callback(renderContext_, &MpvPlaybackEngine::onRenderUpdate, this);
+    return PlaybackResult::success();
+#endif
+}
+
+void MpvPlaybackEngine::releaseOpenGl() {
+#ifndef _WIN32
+    if (renderContext_) {
+        mpv_render_context_set_update_callback(renderContext_, nullptr, nullptr);
+        mpv_render_context_free(renderContext_);
+        renderContext_ = nullptr;
+    }
+#endif
+}
+
+PlaybackResult MpvPlaybackEngine::renderOpenGlFrame(int fboId, int width, int height, bool flipY) {
+#ifdef _WIN32
+    (void)fboId; (void)width; (void)height; (void)flipY;
+    return PlaybackResult::success();
+#else
+    renderPending_.store(false);
+    if (!renderContext_ || width <= 0 || height <= 0) return PlaybackResult::success();
+    mpv_render_context_update(renderContext_);
+    mpv_opengl_fbo fbo{fboId, width, height, 0};
+    int flip = flipY ? 1 : 0;
+    mpv_render_param params[] = {
+        {MPV_RENDER_PARAM_OPENGL_FBO, &fbo},
+        {MPV_RENDER_PARAM_FLIP_Y, &flip},
+        {MPV_RENDER_PARAM_INVALID, nullptr}
+    };
+    const int rc = mpv_render_context_render(renderContext_, params);
+    if (rc < 0) {
+        return PlaybackResult::failure(mapMpvError(rc, L"mpv_render_context_render (OpenGL)"));
+    }
+    return PlaybackResult::success();
+#endif
+}
+
+#ifdef _WIN32
 PlaybackResult MpvPlaybackEngine::createD3DDevice() {
     const D3D_FEATURE_LEVEL levels[] = {
         D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0,
@@ -302,10 +405,11 @@ PlaybackResult MpvPlaybackEngine::resizeSwapChain(UINT width, UINT height) {
     }
     return PlaybackResult::failure(makeError(MediaErrorCode::RendererFailure, L"The video surface could not be resized.", {}, {}, hr));
 }
+#endif
 
 PlaybackResult MpvPlaybackEngine::runCommand(const char** args, const wchar_t* userMessage) {
     if (!player_) {
-        return PlaybackResult::failure(makeError(MediaErrorCode::InvalidSource, L"Playback engine is not initialized.", {}, {}, E_UNEXPECTED));
+        return PlaybackResult::failure(makeError(MediaErrorCode::InvalidSource, L"Playback engine is not initialized.", {}, {}, StatusUnexpected));
     }
     const int code = headlessMode_ ? mpv_command(player_, args) : mpv_command_async(player_, 0, args);
     if (code < 0) {
@@ -318,7 +422,7 @@ PlaybackResult MpvPlaybackEngine::runCommand(const char** args, const wchar_t* u
 
 PlaybackResult MpvPlaybackEngine::setPropertyStr(const char* name, const std::string& value, const wchar_t* userMessage) {
     if (!player_) {
-        return PlaybackResult::failure(makeError(MediaErrorCode::InvalidSource, L"Playback engine is not initialized.", {}, {}, E_UNEXPECTED));
+        return PlaybackResult::failure(makeError(MediaErrorCode::InvalidSource, L"Playback engine is not initialized.", {}, {}, StatusUnexpected));
     }
     int code = 0;
     if (headlessMode_) {
@@ -337,7 +441,7 @@ PlaybackResult MpvPlaybackEngine::setPropertyStr(const char* name, const std::st
 
 PlaybackResult MpvPlaybackEngine::setPropertyStringList(const char* name, const std::vector<std::string>& items) {
     if (!player_) {
-        return PlaybackResult::failure(makeError(MediaErrorCode::InvalidSource, L"Playback engine is not initialized.", {}, {}, E_UNEXPECTED));
+        return PlaybackResult::failure(makeError(MediaErrorCode::InvalidSource, L"Playback engine is not initialized.", {}, {}, StatusUnexpected));
     }
     std::vector<mpv_node> nodes;
     nodes.reserve(items.size());
@@ -931,14 +1035,26 @@ void MpvPlaybackEngine::refreshMediaDetails() {
 
 void MpvPlaybackEngine::onWakeup(void* context) {
     auto* self = static_cast<MpvPlaybackEngine*>(context);
-    if (self && self->eventWindow_ && !self->wakeupPending_.exchange(true))
+    if (!self || self->wakeupPending_.exchange(true)) return;
+#ifdef _WIN32
+    if (self->eventWindow_) {
         PostMessageW(self->eventWindow_, WakeupMessage, static_cast<WPARAM>(PlaybackEvent::Other), 0);
+        return;
+    }
+#endif
+    if (self->host_.onWakeupCallback) self->host_.onWakeupCallback();
 }
 
 void MpvPlaybackEngine::onRenderUpdate(void* context) {
     auto* self = static_cast<MpvPlaybackEngine*>(context);
-    if (self && self->eventWindow_ && !self->renderPending_.exchange(true))
+    if (!self || self->renderPending_.exchange(true)) return;
+#ifdef _WIN32
+    if (self->eventWindow_) {
         PostMessageW(self->eventWindow_, RenderMessage, 0, 0);
+        return;
+    }
+#endif
+    if (self->host_.onRenderCallback) self->host_.onRenderCallback();
 }
 
 std::wstring MpvPlaybackEngine::recentMpvLogs() const {
@@ -950,7 +1066,7 @@ std::wstring MpvPlaybackEngine::recentMpvLogs() const {
     return joined;
 }
 
-void MpvPlaybackEngine::handleEvent(PlaybackEvent, HRESULT) {
+void MpvPlaybackEngine::handleEvent(PlaybackEvent, PlatformStatus) {
     wakeupPending_.store(false);
     if (!player_) return;
     for (;;) {
@@ -1027,6 +1143,7 @@ void MpvPlaybackEngine::handleEvent(PlaybackEvent, HRESULT) {
 
 void MpvPlaybackEngine::updateVideo(bool forceRedraw) {
     renderPending_.store(false);
+#ifdef _WIN32
     if (!renderContext_ || !swapChain_ || !videoWindow_) return;
     RECT rect{};
     GetClientRect(videoWindow_, &rect);
@@ -1055,14 +1172,22 @@ void MpvPlaybackEngine::updateVideo(bool forceRedraw) {
         swapChain_->Present(0, 0);
         mpv_render_context_report_swap(renderContext_);
     }
+#else
+    (void)forceRedraw;
+    if (renderContext_) {
+        mpv_render_context_update(renderContext_);
+    }
+#endif
 }
 
 void MpvPlaybackEngine::releaseVideoResources() {
+#ifdef _WIN32
     swapChain_.Reset();
     deviceContext_.Reset();
     device_.Reset();
     surfaceWidth_ = 0;
     surfaceHeight_ = 0;
+#endif
 }
 
 void MpvPlaybackEngine::shutdown() {
@@ -1078,8 +1203,11 @@ void MpvPlaybackEngine::shutdown() {
         player_ = nullptr;
     }
     releaseVideoResources();
+#ifdef _WIN32
     videoWindow_ = nullptr;
     eventWindow_ = nullptr;
+#endif
+    host_ = {};
     state_ = PlaybackState::Idle;
 }
 

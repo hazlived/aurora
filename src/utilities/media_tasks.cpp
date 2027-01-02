@@ -1,12 +1,11 @@
 #include "media_tasks.h"
 #include "../media/media_prober.h"
-#include "../streaming/ytdlp_resolver.h"
+#include "../platform/platform.h"
 #include "../utilities/logger.h"
 #include "../utilities/string_utils.h"
 
-#include <windows.h>
-#include <objbase.h>
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <sstream>
 
@@ -23,25 +22,24 @@ void MediaTaskRunner::cancel() {
 
 std::filesystem::path MediaTaskRunner::findFfmpegExecutable() {
     std::error_code ec;
-    wchar_t exePath[MAX_PATH]{};
-    GetModuleFileNameW(nullptr, exePath, MAX_PATH);
-    const auto appDir = std::filesystem::path(exePath).parent_path();
-    if (std::filesystem::exists(appDir / L"ffmpeg.exe", ec)) return appDir / L"ffmpeg.exe";
+    const auto selfExe = platform::executablePath();
+    const auto appDir = selfExe.parent_path();
 
+#ifdef _WIN32
+    constexpr const wchar_t* kFfmpegBin = L"ffmpeg.exe";
+    if (!appDir.empty() && std::filesystem::exists(appDir / kFfmpegBin, ec)) return appDir / kFfmpegBin;
 #ifdef AURORA_SOURCE_DIR
-    const auto devFfmpeg = std::filesystem::path(AURORA_SOURCE_DIR) / L"external" / L"ffmpeg" / L"bin" / L"ffmpeg.exe";
+    const auto devFfmpeg = std::filesystem::path(AURORA_SOURCE_DIR) / L"external" / L"ffmpeg" / L"bin" / kFfmpegBin;
     if (std::filesystem::exists(devFfmpeg, ec)) return devFfmpeg;
 #endif
-
-    // Also check relative to appDir (e.g. build/windows-msvc-release/../../external/ffmpeg/bin/ffmpeg.exe)
-    const auto relDev = appDir / L".." / L".." / L"external" / L"ffmpeg" / L"bin" / L"ffmpeg.exe";
+    const auto relDev = appDir / L".." / L".." / L"external" / L"ffmpeg" / L"bin" / kFfmpegBin;
     if (std::filesystem::exists(relDev, ec)) return relDev.lexically_normal();
+#else
+    constexpr const wchar_t* kFfmpegBin = L"ffmpeg";
+    if (!appDir.empty() && std::filesystem::exists(appDir / kFfmpegBin, ec)) return appDir / kFfmpegBin;
+#endif
 
-    wchar_t found[MAX_PATH]{};
-    if (SearchPathW(nullptr, L"ffmpeg.exe", nullptr, MAX_PATH, found, nullptr) > 0) {
-        return std::filesystem::path(found);
-    }
-    return {};
+    return platform::findOnPath(kFfmpegBin);
 }
 
 std::vector<std::wstring> MediaTaskRunner::buildFfmpegArgs(const MediaTaskRequest& req) {
@@ -50,12 +48,23 @@ std::vector<std::wstring> MediaTaskRunner::buildFfmpegArgs(const MediaTaskReques
     args.push_back(L"-nostdin");
 
     if (req.kind == MediaTaskKind::ScreenCapture) {
+#ifdef _WIN32
         args.push_back(L"-f");
         args.push_back(L"gdigrab");
         args.push_back(L"-framerate");
         args.push_back(std::to_wstring(std::clamp(req.screenFps, 5, 60)));
         args.push_back(L"-i");
         args.push_back(req.inputSource.empty() ? L"desktop" : req.inputSource);
+#else
+        const char* envDisplay = std::getenv("DISPLAY");
+        const std::wstring defaultDisplay = (envDisplay && *envDisplay) ? fromUtf8(envDisplay) : std::wstring(L":0.0");
+        args.push_back(L"-f");
+        args.push_back(L"x11grab");
+        args.push_back(L"-framerate");
+        args.push_back(std::to_wstring(std::clamp(req.screenFps, 5, 60)));
+        args.push_back(L"-i");
+        args.push_back(req.inputSource.empty() ? defaultDisplay : req.inputSource);
+#endif
         if (req.maxDurationSec > 0) {
             args.push_back(L"-t");
             args.push_back(std::to_wstring(req.maxDurationSec));
@@ -73,7 +82,12 @@ std::vector<std::wstring> MediaTaskRunner::buildFfmpegArgs(const MediaTaskReques
         }
         switch (req.kind) {
         case MediaTaskKind::ConvertMp4:
-            args.push_back(L"-c:v"); args.push_back(L"h264_mf");
+            args.push_back(L"-c:v");
+#ifdef _WIN32
+            args.push_back(L"h264_mf");
+#else
+            args.push_back(L"libx264");
+#endif
             args.push_back(L"-c:a"); args.push_back(L"aac");
             break;
         case MediaTaskKind::RemuxMkv:
@@ -86,7 +100,12 @@ std::vector<std::wstring> MediaTaskRunner::buildFfmpegArgs(const MediaTaskReques
             args.push_back(L"-vn"); args.push_back(L"-c:a"); args.push_back(L"aac");
             break;
         case MediaTaskKind::ExtractAudioMp3:
-            args.push_back(L"-vn"); args.push_back(L"-c:a"); args.push_back(L"mp3_mf");
+            args.push_back(L"-vn"); args.push_back(L"-c:a");
+#ifdef _WIN32
+            args.push_back(L"mp3_mf");
+#else
+            args.push_back(L"libmp3lame");
+#endif
             break;
         case MediaTaskKind::RecordStream:
             args.push_back(L"-c"); args.push_back(L"copy");
@@ -146,7 +165,6 @@ VoidResult MediaTaskRunner::generateContactSheet(const std::filesystem::path& vi
     sheet.width = sheetW;
     sheet.height = sheetH;
     sheet.pixels.assign(static_cast<size_t>(sheetW) * static_cast<size_t>(sheetH) * 4ULL, 255);
-    // Dark background (BGRA: 18, 20, 26, 255)
     for (size_t px = 0; px < sheet.pixels.size(); px += 4) {
         sheet.pixels[px + 0] = 26;
         sheet.pixels[px + 1] = 20;
@@ -188,8 +206,8 @@ VoidResult MediaTaskRunner::start(const MediaTaskRequest& req, std::function<voi
     if (ffmpegExe.empty()) {
         return VoidResult::failure(makeError(
             MediaErrorCode::DependencyMissing,
-            L"ffmpeg.exe could not be located.",
-            L"Expected ffmpeg.exe alongside AuroraPlayer.exe or on PATH."));
+            L"ffmpeg could not be located.",
+            L"Expected ffmpeg alongside Aurora Player or on PATH."));
     }
 
     if (worker_.joinable()) worker_.join();
@@ -198,106 +216,50 @@ VoidResult MediaTaskRunner::start(const MediaTaskRequest& req, std::function<voi
 
     worker_ = std::thread([this, req, ffmpegExe, onProgress = std::move(onProgress)]() {
         std::error_code dirEc;
-        std::filesystem::create_directories(req.outputPath.parent_path(), dirEc);
+        if (!req.outputPath.parent_path().empty()) {
+            std::filesystem::create_directories(req.outputPath.parent_path(), dirEc);
+        }
 
         const auto args = buildFfmpegArgs(req);
-        std::wstring cmdLine = YtdlpResolver::quoteWin32Arg(ffmpegExe.wstring());
-        for (const auto& a : args) {
-            cmdLine.push_back(L' ');
-            cmdLine += YtdlpResolver::quoteWin32Arg(a);
-        }
-
-        SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
-        HANDLE outRead = nullptr, outWrite = nullptr;
-        if (!CreatePipe(&outRead, &outWrite, &sa, 0)) {
-            running_.store(false);
-            if (onProgress) {
-                MediaTaskProgress p;
-                p.finished = true;
-                p.error = makeError(MediaErrorCode::Unknown, L"Failed to create FFmpeg pipe.");
-                onProgress(p);
-            }
-            return;
-        }
-        SetHandleInformation(outRead, HANDLE_FLAG_INHERIT, 0);
-
-        STARTUPINFOW si{sizeof(si)};
-        si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
-        si.hStdOutput = outWrite;
-        si.hStdError = outWrite;
-        si.wShowWindow = SW_HIDE;
-
-        PROCESS_INFORMATION pi{};
-        // Ensure bundled DLL folder (appDir) is searchable
-        const std::wstring workDir = ffmpegExe.parent_path().wstring();
-        const BOOL ok = CreateProcessW(ffmpegExe.c_str(), cmdLine.data(), nullptr, nullptr, TRUE,
-                                       CREATE_NO_WINDOW, nullptr, workDir.c_str(), &si, &pi);
-        CloseHandle(outWrite);
-
-        if (!ok) {
-            CloseHandle(outRead);
-            running_.store(false);
-            if (onProgress) {
-                MediaTaskProgress p;
-                p.finished = true;
-                p.error = makeError(MediaErrorCode::DependencyMissing, L"Failed to launch FFmpeg.", {}, {}, HRESULT_FROM_WIN32(GetLastError()));
-                onProgress(p);
-            }
-            return;
-        }
-
-        std::string buffer;
-        std::string tailLog;
-        bool cancelled = false;
+        std::string lineBuf;
         MediaTaskProgress latest;
 
-        for (;;) {
-            if (cancelRequested_.load()) {
-                cancelled = true;
-                TerminateProcess(pi.hProcess, 1);
-                break;
-            }
-            DWORD avail = 0;
-            if (PeekNamedPipe(outRead, nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
-                char chunk[2048];
-                DWORD rd = 0;
-                if (ReadFile(outRead, chunk, sizeof(chunk), &rd, nullptr) && rd > 0) {
-                    buffer.append(chunk, rd);
-                    tailLog.append(chunk, rd);
-                    if (tailLog.size() > 2048) tailLog.erase(0, tailLog.size() - 2048);
-
-                    size_t nl = 0;
-                    while ((nl = buffer.find('\n')) != std::string::npos) {
-                        const std::string line = buffer.substr(0, nl);
-                        buffer.erase(0, nl + 1);
-                        if (line.rfind("out_time_us=", 0) == 0) {
-                            try {
-                                const long long us = std::stoll(line.substr(12));
-                                latest.processedSeconds = static_cast<double>(us) / 1000000.0;
-                                if (req.expectedDurationSec > 0.0) {
-                                    latest.progressPercent = std::clamp(latest.processedSeconds * 100.0 / req.expectedDurationSec, 0.0, 99.0);
-                                }
-                                if (onProgress) onProgress(latest);
-                            } catch (...) {}
+        platform::ProcessOptions opts;
+        opts.timeoutSeconds = 86400;
+        opts.cancelFlag = &cancelRequested_;
+        opts.workingDirectory = ffmpegExe.parent_path();
+        opts.mergeStderrToStdout = true;
+        opts.maxStdoutBytes = 512 * 1024;
+        opts.onStdoutChunk = [&](const char* data, size_t len) {
+            lineBuf.append(data, len);
+            size_t nl = 0;
+            while ((nl = lineBuf.find('\n')) != std::string::npos) {
+                const std::string line = lineBuf.substr(0, nl);
+                lineBuf.erase(0, nl + 1);
+                if (line.rfind("out_time_us=", 0) == 0) {
+                    try {
+                        const long long us = std::stoll(line.substr(12));
+                        latest.processedSeconds = static_cast<double>(us) / 1000000.0;
+                        if (req.expectedDurationSec > 0.0) {
+                            latest.progressPercent = std::clamp(latest.processedSeconds * 100.0 / req.expectedDurationSec, 0.0, 99.0);
                         }
-                    }
+                        if (onProgress) onProgress(latest);
+                    } catch (...) {}
                 }
             }
-            if (WaitForSingleObject(pi.hProcess, 60) == WAIT_OBJECT_0) break;
-        }
+        };
 
-        DWORD exitCode = 1;
-        GetExitCodeProcess(pi.hProcess, &exitCode);
-        CloseHandle(pi.hProcess);
-        CloseHandle(pi.hThread);
-        CloseHandle(outRead);
-
+        const auto procRes = platform::runProcess(ffmpegExe, args, opts);
         latest.finished = true;
-        latest.cancelled = cancelled;
-        if (cancelled) {
+        latest.cancelled = procRes.cancelled;
+        if (!procRes.started) {
+            latest.error = makeError(MediaErrorCode::DependencyMissing, L"Failed to launch FFmpeg.", {}, {}, procRes.osError);
+        } else if (procRes.cancelled) {
             latest.error = makeError(MediaErrorCode::Cancelled, L"Task was cancelled by user.");
-        } else if (exitCode != 0) {
-            latest.error = makeError(MediaErrorCode::DecoderFailure, L"FFmpeg processing failed.", fromUtf8(tailLog));
+        } else if (procRes.exitCode != 0) {
+            const size_t tailOff = procRes.stdoutData.size() > 2048 ? (procRes.stdoutData.size() - 2048) : 0;
+            latest.error = makeError(MediaErrorCode::DecoderFailure, L"FFmpeg processing failed.",
+                                     fromUtf8(procRes.stdoutData.substr(tailOff)));
         } else {
             latest.progressPercent = 100.0;
         }

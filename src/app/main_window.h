@@ -1,5 +1,6 @@
 #pragma once
 
+#include "player_commands.h"
 #include "../engine/playback_controller.h"
 #include "../library/database.h"
 #include "../library/library_scanner.h"
@@ -18,75 +19,6 @@
 #include <vector>
 
 namespace aurora {
-
-enum PlayerCommand : int {
-    CommandTogglePlayback = 3001,
-    CommandStop = 3002,
-    CommandSeekBack = 3003,
-    CommandSeekForward = 3004,
-    CommandSeekBackLong = 3005,
-    CommandSeekForwardLong = 3006,
-    CommandVolumeUp = 3007,
-    CommandVolumeDown = 3008,
-    CommandMute = 3009,
-    CommandFullscreen = 3010,
-    CommandOpen = 3011,
-    CommandMediaInfo = 3012,
-    CommandExitFullscreen = 3013,
-    CommandSpeedDown = 3014,
-    CommandSpeedUp = 3015,
-    CommandFrameStepForward = 3016,
-    CommandFrameStepBackward = 3017,
-    CommandNextItem = 3018,
-    CommandPrevItem = 3019,
-    CommandCycleRepeat = 3020,
-    CommandToggleShuffle = 3021,
-    CommandAbRepeat = 3022,
-    CommandNextChapter = 3023,
-    CommandPrevChapter = 3024,
-    CommandScreenshot = 3025,
-    CommandStatsOverlay = 3026,
-    CommandStatsDialog = 3027,
-    CommandToggleTheme = 3028,
-    CommandAudioDialog = 3029,
-    CommandAudioEqualizer = 3030,
-    CommandAudioDelayPlus = 3031,
-    CommandAudioDelayMinus = 3032,
-    CommandSubtitleDialog = 3033,
-    CommandLoadExternalSub = 3034,
-    CommandDisableSubtitles = 3035,
-    CommandSubDelayPlus = 3036,
-    CommandSubDelayMinus = 3037,
-    CommandVideoDialog = 3038,
-    CommandToggleDeinterlace = 3039,
-    CommandRotate90 = 3040,
-    CommandToggleHwdec = 3041,
-    CommandOpenUrl = 3042,
-    CommandBookmarks = 3043,
-    CommandUtilities = 3044,
-    CommandPalette = 3045,
-    CommandProfilesPlugins = 3046,
-    CommandPropertyInspector = 3047,
-    CommandDiagnosticsLogs = 3048,
-    CommandPreferences = 3049,
-    CommandCheckUpdates = 3050,
-    CommandTogglePip = 3051,
-    CommandToggleTheater = 3052,
-    CommandToggleDrawer = 3053,
-    CommandToggleSubtitles = 3054,
-    CommandSpeedDialog = 3055,
-    CommandCycleAspectRatio = 3056,
-    CommandThemeNeoBrutal = 3057,
-    CommandThemeSkeuomorphic = 3058,
-    CommandThemeLiquidGlass = 3059,
-    CommandThemeStudio = 3060
-};
-
-enum class DrawerTab {
-    Queue = 0,
-    Chapters = 1,
-    Library = 2
-};
 
 class MainWindow {
 public:

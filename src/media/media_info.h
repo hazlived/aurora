@@ -1,6 +1,5 @@
 #pragma once
 
-#include <windows.h>
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -84,8 +83,8 @@ struct PlaybackStats {
 };
 
 struct MediaInfo {
-    ULONGLONG position100ns = 0;
-    ULONGLONG duration100ns = 0;
+    std::uint64_t position100ns = 0;
+    std::uint64_t duration100ns = 0;
     std::uint64_t fileSizeBytes = 0;
     std::int64_t overallBitrate = 0;
     bool hasVideo = false;

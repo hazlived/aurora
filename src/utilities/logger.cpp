@@ -1,7 +1,9 @@
 #include "logger.h"
 #include "string_utils.h"
+#include "../platform/platform.h"
 
-#include <windows.h>
+#include <chrono>
+#include <ctime>
 #include <deque>
 #include <fstream>
 #include <mutex>
@@ -57,22 +59,17 @@ void rotateIfNeededLocked() {
 
 void Logger::initialize(const std::filesystem::path& customDirectory) {
     std::lock_guard lock(g_logMutex);
-    std::filesystem::path dir = customDirectory;
+    std::filesystem::path dir = customDirectory.empty() ? platform::stateDir() : customDirectory;
     if (dir.empty()) {
-        wchar_t appData[MAX_PATH]{};
-        const DWORD length = GetEnvironmentVariableW(L"APPDATA", appData, MAX_PATH);
-        if (length == 0 || length >= MAX_PATH) {
-            OutputDebugStringW(L"Aurora Player: APPDATA is unavailable; file logging is disabled.\n");
-            return;
-        }
-        dir = std::filesystem::path(appData) / L"AuroraPlayer" / L"logs";
+        platform::debugLog(L"Aurora Player: log directory is unavailable; file logging is disabled.");
+        return;
     }
     std::error_code error;
     std::filesystem::create_directories(dir, error);
     if (!error) {
         g_logPath = dir / L"aurora.log";
     } else {
-        OutputDebugStringW(L"Aurora Player: could not create the log directory.\n");
+        platform::debugLog(L"Aurora Player: could not create the log directory.");
     }
 }
 
@@ -90,12 +87,20 @@ void Logger::log(LogLevel level, const std::wstring& message) {
     std::lock_guard lock(g_logMutex);
     if (static_cast<int>(level) > static_cast<int>(g_level)) return;
 
-    SYSTEMTIME time{};
-    GetLocalTime(&time);
+    const auto now = std::chrono::system_clock::now();
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()) % 1000;
+    const std::time_t tt = std::chrono::system_clock::to_time_t(now);
+    std::tm tmLocal{};
+#ifdef _WIN32
+    localtime_s(&tmLocal, &tt);
+#else
+    localtime_r(&tt, &tmLocal);
+#endif
     wchar_t timestamp[32]{};
-    std::swprintf(timestamp, std::size(timestamp), L"%04u-%02u-%02u %02u:%02u:%02u.%03u",
-                  time.wYear, time.wMonth, time.wDay,
-                  time.wHour, time.wMinute, time.wSecond, time.wMilliseconds);
+    std::swprintf(timestamp, std::size(timestamp), L"%04d-%02d-%02d %02d:%02d:%02d.%03lld",
+                  tmLocal.tm_year + 1900, tmLocal.tm_mon + 1, tmLocal.tm_mday,
+                  tmLocal.tm_hour, tmLocal.tm_min, tmLocal.tm_sec,
+                  static_cast<long long>(ms.count()));
 
     const std::wstring safeMessage = redactSensitiveText(message);
     const std::wstring line = std::wstring(timestamp) + L" [" + levelTag(level) + L"] " + safeMessage;
@@ -106,7 +111,7 @@ void Logger::log(LogLevel level, const std::wstring& message) {
     }
 
     if (g_logPath.empty()) {
-        OutputDebugStringW((line + L"\n").c_str());
+        platform::debugLog(line);
         return;
     }
 
@@ -116,7 +121,7 @@ void Logger::log(LogLevel level, const std::wstring& message) {
         const std::string utf8 = toUtf8(line) + "\n";
         stream.write(utf8.data(), static_cast<std::streamsize>(utf8.size()));
     } else {
-        OutputDebugStringW(L"Aurora Player: could not append to the log file.\n");
+        platform::debugLog(L"Aurora Player: could not append to the log file.");
     }
 }
 

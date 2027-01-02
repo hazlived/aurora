@@ -1,18 +1,20 @@
 #include "ytdlp_resolver.h"
+#include "../platform/platform.h"
 #include "../utilities/logger.h"
 #include "../utilities/string_utils.h"
 
-#include <windows.h>
-#include <shlobj.h>
-#include <winhttp.h>
 #include <algorithm>
 #include <array>
 #include <cctype>
 #include <chrono>
 #include <cstdlib>
+#include <fstream>
 #include <map>
 #include <string>
 #include <vector>
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 
 namespace aurora {
 namespace {
@@ -260,15 +262,7 @@ private:
 };
 
 std::filesystem::path appToolsDir() {
-    PWSTR localAppData = nullptr;
-    std::filesystem::path base;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &localAppData)) && localAppData) {
-        base = std::filesystem::path(localAppData) / L"AuroraPlayer" / L"tools";
-        CoTaskMemFree(localAppData);
-    } else {
-        base = std::filesystem::temp_directory_path() / L"AuroraPlayer" / L"tools";
-    }
-    return base;
+    return platform::toolsDir();
 }
 
 bool isLikelyPlaylistOnlyUrl(const std::wstring& url) {
@@ -305,46 +299,10 @@ void applyHttpHeaders(const JsonVal* headersNode, MediaSource& src) {
     }
 }
 
-void drainPipe(HANDLE pipe, std::string& dst, size_t maxBytes) {
-    DWORD avail = 0;
-    while (PeekNamedPipe(pipe, nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
-        char buf[4096];
-        DWORD read = 0;
-        if (!ReadFile(pipe, buf, sizeof(buf), &read, nullptr) || read == 0) break;
-        if (dst.size() < maxBytes) {
-            const size_t take = (std::min)(static_cast<size_t>(read), maxBytes - dst.size());
-            dst.append(buf, take);
-        }
-    }
-}
-
 }  // namespace
 
 std::wstring YtdlpResolver::quoteWin32Arg(const std::wstring& arg) {
-    if (!arg.empty() && arg.find_first_of(L" \t\n\v\"") == std::wstring::npos) {
-        return arg;
-    }
-    std::wstring quoted = L"\"";
-    for (auto it = arg.begin(); ; ++it) {
-        size_t backslashes = 0;
-        while (it != arg.end() && *it == L'\\') {
-            ++it;
-            ++backslashes;
-        }
-        if (it == arg.end()) {
-            quoted.append(backslashes * 2, L'\\');
-            break;
-        }
-        if (*it == L'"') {
-            quoted.append(backslashes * 2 + 1, L'\\');
-            quoted.push_back(L'"');
-        } else {
-            quoted.append(backslashes, L'\\');
-            quoted.push_back(*it);
-        }
-    }
-    quoted.push_back(L'"');
-    return quoted;
+    return platform::quoteProcessArg(arg);
 }
 
 std::filesystem::path YtdlpResolver::findExecutable(const std::wstring& configuredPath) {
@@ -355,37 +313,54 @@ std::filesystem::path YtdlpResolver::findExecutable(const std::wstring& configur
         return {};
     }
 
-    wchar_t exePath[MAX_PATH]{};
-    GetModuleFileNameW(nullptr, exePath, MAX_PATH);
-    const auto appDir = std::filesystem::path(exePath).parent_path();
-    if (std::filesystem::exists(appDir / L"yt-dlp.exe", ec)) return appDir / L"yt-dlp.exe";
+#ifdef _WIN32
+    constexpr const wchar_t* kBinName = L"yt-dlp.exe";
+#else
+    constexpr const wchar_t* kBinName = L"yt-dlp";
+#endif
 
-    const auto userTool = appToolsDir() / L"yt-dlp.exe";
+    const auto selfExe = platform::executablePath();
+    if (!selfExe.empty()) {
+        const auto appDir = selfExe.parent_path();
+        if (std::filesystem::exists(appDir / kBinName, ec)) return appDir / kBinName;
+    }
+
+    const auto userTool = appToolsDir() / kBinName;
     if (std::filesystem::exists(userTool, ec)) return userTool;
 
-    wchar_t found[MAX_PATH]{};
-    if (SearchPathW(nullptr, L"yt-dlp.exe", nullptr, MAX_PATH, found, nullptr) > 0) {
-        return std::filesystem::path(found);
-    }
-    return {};
+    return platform::findOnPath(kBinName);
 }
 
 std::filesystem::path YtdlpResolver::findJsRuntime(std::wstring* runtimeNameOut) {
+#ifdef _WIN32
     static constexpr std::pair<const wchar_t*, const wchar_t*> candidates[] = {
         {L"deno.exe", L"deno"},
         {L"node.exe", L"node"},
         {L"bun.exe", L"bun"},
         {L"qjs.exe", L"quickjs"}
     };
+#else
+    static constexpr std::pair<const wchar_t*, const wchar_t*> candidates[] = {
+        {L"deno", L"deno"},
+        {L"node", L"node"},
+        {L"nodejs", L"node"},
+        {L"bun", L"bun"},
+        {L"qjs", L"quickjs"}
+    };
+#endif
     for (const auto& [exeName, runtimeName] : candidates) {
-        wchar_t found[MAX_PATH]{};
-        if (SearchPathW(nullptr, exeName, nullptr, MAX_PATH, found, nullptr) > 0) {
+        const auto found = platform::findOnPath(exeName);
+        if (!found.empty()) {
             if (runtimeNameOut) *runtimeNameOut = runtimeName;
-            return std::filesystem::path(found);
+            return found;
         }
     }
     std::error_code ec;
+#ifdef _WIN32
     const std::filesystem::path defaultNode(L"C:\\Program Files\\nodejs\\node.exe");
+#else
+    const std::filesystem::path defaultNode("/usr/bin/node");
+#endif
     if (std::filesystem::exists(defaultNode, ec)) {
         if (runtimeNameOut) *runtimeNameOut = L"node";
         return defaultNode;
@@ -400,133 +375,58 @@ Result<std::filesystem::path> YtdlpResolver::ensureExecutable(const std::wstring
     if (!configuredPath.empty()) {
         return Result<std::filesystem::path>::failure(makeError(
             MediaErrorCode::DependencyMissing,
-            L"Configured yt-dlp.exe path was not found.",
+            L"Configured yt-dlp path was not found.",
             L"Path does not exist: " + configuredPath,
-            L"Verify the yt-dlp.exe path in Preferences."));
+            L"Verify the yt-dlp path in Preferences."));
     }
 
     const auto toolsDir = appToolsDir();
     std::error_code ec;
     std::filesystem::create_directories(toolsDir, ec);
+#ifdef _WIN32
     const auto target = toolsDir / L"yt-dlp.exe";
     const auto tempTarget = toolsDir / L"yt-dlp.exe.tmp";
+    const std::wstring downloadUrl = L"https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe";
+#else
+    const auto target = toolsDir / L"yt-dlp";
+    const auto tempTarget = toolsDir / L"yt-dlp.tmp";
+#if defined(__aarch64__) || defined(_M_ARM64)
+    const std::wstring downloadUrl = L"https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux_aarch64";
+#else
+    const std::wstring downloadUrl = L"https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux";
+#endif
+#endif
     std::filesystem::remove(tempTarget, ec);
 
-    HINTERNET session = WinHttpOpen(L"AuroraPlayer/1.0.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-                                    WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!session) {
-        return Result<std::filesystem::path>::failure(makeError(
-            MediaErrorCode::DependencyMissing,
-            L"Could not initialize HTTP session to download yt-dlp.exe."));
-    }
-    WinHttpSetTimeouts(session, 5000, 10000, 10000, 30000);
-
-    HINTERNET conn = WinHttpConnect(session, L"github.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
-    HINTERNET req = conn
-        ? WinHttpOpenRequest(conn, L"GET", L"/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe",
-                             nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE)
-        : nullptr;
-    DWORD redirectPolicy = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
-    if (req) WinHttpSetOption(req, WINHTTP_OPTION_REDIRECT_POLICY, &redirectPolicy, sizeof(redirectPolicy));
-
-    bool ok = false;
-    if (req && WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
-        WinHttpReceiveResponse(req, nullptr)) {
-        DWORD status = 0;
-        DWORD statusSz = sizeof(status);
-        WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                            WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSz, WINHTTP_NO_HEADER_INDEX);
-        if (status >= 200 && status < 300) {
-            HANDLE f = CreateFileW(tempTarget.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-            if (f != INVALID_HANDLE_VALUE) {
-                ok = true;
-                BYTE buf[65536];
-                DWORD avail = 0;
-                while (WinHttpQueryDataAvailable(req, &avail) && avail > 0) {
-                    DWORD read = 0;
-                    const DWORD chunk = (std::min)(avail, static_cast<DWORD>(sizeof(buf)));
-                    if (!WinHttpReadData(req, buf, chunk, &read) || read == 0) break;
-                    DWORD written = 0;
-                    if (!WriteFile(f, buf, read, &written, nullptr) || written != read) {
-                        ok = false;
-                        break;
-                    }
+    const auto dl = platform::httpGet(downloadUrl, 30000, 64ULL * 1024ULL * 1024ULL);
+    if (dl.ok() && dl.body.size() > 1024 * 1024) {
+        std::ofstream out(tempTarget, std::ios::binary | std::ios::trunc);
+        if (out) {
+            out.write(reinterpret_cast<const char*>(dl.body.data()), static_cast<std::streamsize>(dl.body.size()));
+            out.close();
+            if (out.good()) {
+                std::filesystem::rename(tempTarget, target, ec);
+                if (!ec) {
+#ifndef _WIN32
+                    chmod(target.c_str(), 0755);
+#endif
+                    Logger::info(L"Downloaded yt-dlp to " + target.wstring());
+                    return Result<std::filesystem::path>::success(target);
                 }
-                CloseHandle(f);
             }
-        }
-    }
-
-    if (req) WinHttpCloseHandle(req);
-    if (conn) WinHttpCloseHandle(conn);
-    WinHttpCloseHandle(session);
-
-    if (ok && std::filesystem::file_size(tempTarget, ec) > 1024 * 1024) {
-        std::filesystem::rename(tempTarget, target, ec);
-        if (!ec) {
-            Logger::info(L"Downloaded yt-dlp.exe to " + target.wstring());
-            return Result<std::filesystem::path>::success(target);
         }
     }
     std::filesystem::remove(tempTarget, ec);
     return Result<std::filesystem::path>::failure(makeError(
         MediaErrorCode::DependencyMissing,
-        L"yt-dlp.exe could not be found or downloaded.",
-        L"Place yt-dlp.exe next to AuroraPlayer.exe or configure its path in Tools -> Preferences."));
+        L"yt-dlp could not be found or downloaded.",
+        L"Install yt-dlp via apt or place yt-dlp alongside Aurora Player or configure its path in Tools -> Preferences."));
 }
 
 std::string YtdlpResolver::probeHttpContentType(const std::wstring& url, int timeoutSeconds) {
     const std::wstring lowerUrl = toLower(url);
     if (lowerUrl.rfind(L"http://", 0) != 0 && lowerUrl.rfind(L"https://", 0) != 0) return {};
-
-    URL_COMPONENTS uc{sizeof(uc)};
-    wchar_t host[256]{};
-    wchar_t path[2048]{};
-    uc.lpszHostName = host;
-    uc.dwHostNameLength = static_cast<DWORD>(std::size(host));
-    uc.lpszUrlPath = path;
-    uc.dwUrlPathLength = static_cast<DWORD>(std::size(path));
-    if (!WinHttpCrackUrl(url.c_str(), static_cast<DWORD>(url.size()), 0, &uc)) return {};
-
-    HINTERNET session = WinHttpOpen(L"AuroraPlayer/1.0.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-                                    WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!session) return {};
-    const int ms = std::clamp(timeoutSeconds, 1, 10) * 1000;
-    WinHttpSetTimeouts(session, ms, ms, ms, ms);
-
-    HINTERNET conn = WinHttpConnect(session, host, uc.nPort, 0);
-    const DWORD flags = (uc.nScheme == INTERNET_SCHEME_HTTPS) ? WINHTTP_FLAG_SECURE : 0;
-    HINTERNET req = conn
-        ? WinHttpOpenRequest(conn, L"HEAD", path[0] ? path : L"/", nullptr, WINHTTP_NO_REFERER,
-                             WINHTTP_DEFAULT_ACCEPT_TYPES, flags)
-        : nullptr;
-    DWORD redirectPolicy = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
-    if (req) WinHttpSetOption(req, WINHTTP_OPTION_REDIRECT_POLICY, &redirectPolicy, sizeof(redirectPolicy));
-
-    std::string contentType;
-    if (req && WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
-        WinHttpReceiveResponse(req, nullptr)) {
-        DWORD status = 0;
-        DWORD statusSz = sizeof(status);
-        WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                            WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSz, WINHTTP_NO_HEADER_INDEX);
-        if (status >= 200 && status < 400) {
-            wchar_t ctBuf[256]{};
-            DWORD ctSz = sizeof(ctBuf);
-            if (WinHttpQueryHeaders(req, WINHTTP_QUERY_CONTENT_TYPE, WINHTTP_HEADER_NAME_BY_INDEX,
-                                    ctBuf, &ctSz, WINHTTP_NO_HEADER_INDEX)) {
-                contentType = toUtf8(trim(toLower(ctBuf)));
-                const size_t semi = contentType.find(';');
-                if (semi != std::string::npos) contentType.resize(semi);
-                contentType = asciiLower(contentType);
-            }
-        }
-    }
-
-    if (req) WinHttpCloseHandle(req);
-    if (conn) WinHttpCloseHandle(conn);
-    WinHttpCloseHandle(session);
-    return contentType;
+    return asciiLower(platform::httpHeadContentType(url, timeoutSeconds));
 }
 
 bool YtdlpResolver::isDirectMediaContentType(const std::string& contentType) {
@@ -801,29 +701,6 @@ Result<ResolvedStream> YtdlpResolver::parseJsonOutput(const std::string& jsonUtf
     return Result<ResolvedStream>::success(std::move(resolved));
 }
 
-namespace {
-
-std::wstring decodeYtdlpOutput(const std::string& raw) {
-    if (raw.empty()) return {};
-    const int utf8Len = MultiByteToWideChar(
-        CP_UTF8, MB_ERR_INVALID_CHARS, raw.data(), static_cast<int>(raw.size()), nullptr, 0);
-    if (utf8Len > 0) {
-        std::wstring out(static_cast<size_t>(utf8Len), L'\0');
-        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, raw.data(), static_cast<int>(raw.size()), out.data(), utf8Len);
-        return out;
-    }
-    // Python on Windows may emit CP_ACP (e.g., Windows-1252 0x92 right apostrophe) to non-TTY pipes.
-    const int acpLen = MultiByteToWideChar(CP_ACP, 0, raw.data(), static_cast<int>(raw.size()), nullptr, 0);
-    if (acpLen > 0) {
-        std::wstring out(static_cast<size_t>(acpLen), L'\0');
-        MultiByteToWideChar(CP_ACP, 0, raw.data(), static_cast<int>(raw.size()), out.data(), acpLen);
-        return out;
-    }
-    return fromUtf8(raw);
-}
-
-}  // namespace
-
 std::vector<std::wstring> YtdlpResolver::buildResolveArgs(const std::filesystem::path& exe,
                                                           const std::wstring& cleanUrl,
                                                           const YtdlpResolveOptions& options) {
@@ -844,7 +721,11 @@ std::vector<std::wstring> YtdlpResolver::buildResolveArgs(const std::filesystem:
     }
 
     std::error_code ec;
+#ifdef _WIN32
     const auto ffmpegInDir = exe.parent_path() / L"ffmpeg.exe";
+#else
+    const auto ffmpegInDir = exe.parent_path() / L"ffmpeg";
+#endif
     if (!exe.empty() && std::filesystem::exists(ffmpegInDir, ec)) {
         args.push_back(L"--ffmpeg-location");
         args.push_back(exe.parent_path().wstring());
@@ -885,7 +766,7 @@ std::vector<std::wstring> YtdlpResolver::buildResolveArgs(const std::filesystem:
 }
 
 MediaError YtdlpResolver::classifyResolveFailure(const std::string& rawOutput) {
-    const std::wstring tech = decodeYtdlpOutput(rawOutput.substr(0, 750));
+    const std::wstring tech = platform::decodeProcessOutput(rawOutput.substr(0, 750));
     const std::wstring lower = toLower(tech);
 
     if (lower.find(L"sign in to confirm") != std::wstring::npos ||
@@ -956,105 +837,36 @@ Result<ResolvedStream> YtdlpResolver::resolve(const std::wstring& websiteUrl,
     }
     const std::filesystem::path exe = exeResult.value;
     const std::vector<std::wstring> args = buildResolveArgs(exe, parsedInput.value.location, options);
+    const std::vector<std::wstring> spawnArgs(args.begin() + 1, args.end());
 
-    std::wstring cmdLine;
-    for (size_t i = 0; i < args.size(); ++i) {
-        if (i > 0) cmdLine.push_back(L' ');
-        cmdLine += quoteWin32Arg(args[i]);
-    }
+    platform::ProcessOptions procOpts;
+    procOpts.timeoutSeconds = std::clamp(options.timeoutSeconds, 3, 90);
+    procOpts.cancelFlag = options.cancelFlag;
+    procOpts.maxStdoutBytes = 64ULL * 1024ULL * 1024ULL;
+    procOpts.maxStderrBytes = 256ULL * 1024ULL;
 
-    SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
-    HANDLE stdoutRead = nullptr, stdoutWrite = nullptr;
-    HANDLE stderrRead = nullptr, stderrWrite = nullptr;
-    if (!CreatePipe(&stdoutRead, &stdoutWrite, &sa, 0)) {
-        return Result<ResolvedStream>::failure(makeError(MediaErrorCode::Unknown, L"Could not create resolver stdout pipe."));
-    }
-    if (!CreatePipe(&stderrRead, &stderrWrite, &sa, 0)) {
-        CloseHandle(stdoutRead);
-        CloseHandle(stdoutWrite);
-        return Result<ResolvedStream>::failure(makeError(MediaErrorCode::Unknown, L"Could not create resolver stderr pipe."));
-    }
-    SetHandleInformation(stdoutRead, HANDLE_FLAG_INHERIT, 0);
-    SetHandleInformation(stderrRead, HANDLE_FLAG_INHERIT, 0);
-
-    STARTUPINFOW si{sizeof(si)};
-    si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
-    si.hStdOutput = stdoutWrite;
-    si.hStdError = stderrWrite;
-    si.wShowWindow = SW_HIDE;
-
-    PROCESS_INFORMATION pi{};
-    const BOOL started = CreateProcessW(
-        exe.c_str(), cmdLine.data(), nullptr, nullptr, TRUE,
-        CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
-    CloseHandle(stdoutWrite);
-    CloseHandle(stderrWrite);
-
-    if (!started) {
-        CloseHandle(stdoutRead);
-        CloseHandle(stderrRead);
+    const platform::ProcessResult procRes = platform::runProcess(exe, spawnArgs, procOpts);
+    if (!procRes.started) {
         return Result<ResolvedStream>::failure(makeError(
             MediaErrorCode::DependencyMissing,
             L"Could not start yt-dlp resolver.",
-            L"CreateProcessW failed",
+            L"Process spawn failed",
             {},
-            HRESULT_FROM_WIN32(GetLastError())));
+            procRes.osError));
     }
-
-    std::string stdoutBuf;
-    std::string stderrBuf;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(std::clamp(options.timeoutSeconds, 3, 90));
-    bool timedOut = false;
-    bool cancelled = false;
-
-    constexpr size_t kMaxStdoutBytes = 64 * 1024 * 1024;
-    for (;;) {
-        if (options.cancelFlag && options.cancelFlag->load()) {
-            cancelled = true;
-            TerminateProcess(pi.hProcess, 1);
-            break;
-        }
-        if (std::chrono::steady_clock::now() >= deadline) {
-            timedOut = true;
-            TerminateProcess(pi.hProcess, 1);
-            break;
-        }
-        drainPipe(stdoutRead, stdoutBuf, kMaxStdoutBytes);
-        drainPipe(stderrRead, stderrBuf, 256 * 1024);
-        if (WaitForSingleObject(pi.hProcess, 40) == WAIT_OBJECT_0) {
-            for (int flushPass = 0; flushPass < 4; ++flushPass) {
-                drainPipe(stdoutRead, stdoutBuf, kMaxStdoutBytes);
-                drainPipe(stderrRead, stderrBuf, 256 * 1024);
-                DWORD remOut = 0;
-                if (!PeekNamedPipe(stdoutRead, nullptr, 0, nullptr, &remOut, nullptr) || remOut == 0) {
-                    if (flushPass > 0) break;
-                    Sleep(15);
-                }
-            }
-            break;
-        }
-    }
-
-    DWORD exitCode = 1;
-    GetExitCodeProcess(pi.hProcess, &exitCode);
-    CloseHandle(pi.hProcess);
-    CloseHandle(pi.hThread);
-    CloseHandle(stdoutRead);
-    CloseHandle(stderrRead);
-
-    if (cancelled) {
+    if (procRes.cancelled) {
         return Result<ResolvedStream>::failure(makeError(MediaErrorCode::Cancelled, L"URL resolution was cancelled."));
     }
-    if (timedOut) {
+    if (procRes.timedOut) {
         return Result<ResolvedStream>::failure(makeError(MediaErrorCode::Timeout, L"URL resolver timed out."));
     }
-    if (exitCode != 0) {
+    if (procRes.exitCode != 0) {
         Logger::warn(L"yt-dlp failed for URL: " + sanitizeUrlForLog(websiteUrl));
-        const std::string errMsg = !stderrBuf.empty() ? stderrBuf : stdoutBuf;
+        const std::string& errMsg = !procRes.stderrData.empty() ? procRes.stderrData : procRes.stdoutData;
         return Result<ResolvedStream>::failure(classifyResolveFailure(errMsg));
     }
 
-    return parseJsonOutput(stdoutBuf, parsedInput.value.location);
+    return parseJsonOutput(procRes.stdoutData, parsedInput.value.location);
 }
 
 }  // namespace aurora

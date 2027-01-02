@@ -1,4 +1,5 @@
 #include "media_prober.h"
+#include "../platform/platform.h"
 #include "../utilities/string_utils.h"
 
 extern "C" {
@@ -12,13 +13,16 @@ extern "C" {
 #include <libswscale/swscale.h>
 }
 
+#ifdef _WIN32
 #include <shlwapi.h>
 #include <wincodec.h>
-#include <winhttp.h>
 #include <wrl/client.h>
+#endif
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
+#include <fstream>
 
 namespace aurora {
 namespace {
@@ -328,66 +332,17 @@ Result<VideoFrameBgra> MediaProber::decodeImageFromUrl(const std::wstring& image
         return Result<VideoFrameBgra>::failure(makeError(MediaErrorCode::InvalidSource, L"Invalid HTTP image URL."));
     }
 
-    URL_COMPONENTSW uc{sizeof(uc)};
-    wchar_t hostBuf[512]{};
-    wchar_t pathBuf[2048]{};
-    uc.lpszHostName = hostBuf;
-    uc.dwHostNameLength = static_cast<DWORD>(std::size(hostBuf));
-    uc.lpszUrlPath = pathBuf;
-    uc.dwUrlPathLength = static_cast<DWORD>(std::size(pathBuf));
-    if (!WinHttpCrackUrl(imageUrl.c_str(), 0, 0, &uc)) {
-        return Result<VideoFrameBgra>::failure(makeError(MediaErrorCode::InvalidSource, L"Could not parse image URL."));
-    }
-
-    HINTERNET session = WinHttpOpen(L"AuroraPlayer/1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-                                    WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!session) {
-        return Result<VideoFrameBgra>::failure(makeError(MediaErrorCode::NetworkUnavailable, L"WinHTTP session unavailable."));
-    }
-    const int to = std::clamp(timeoutMs, 1000, 15000);
-    WinHttpSetTimeouts(session, to, to, to, to);
-
-    std::vector<std::uint8_t> rawBytes;
-    bool httpOk = false;
-    HINTERNET conn = WinHttpConnect(session, hostBuf, uc.nPort, 0);
-    if (conn) {
-        const DWORD flags = (uc.nScheme == INTERNET_SCHEME_HTTPS) ? WINHTTP_FLAG_SECURE : 0;
-        HINTERNET req = WinHttpOpenRequest(conn, L"GET", pathBuf[0] ? pathBuf : L"/", nullptr,
-                                           WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
-        if (req) {
-            if (WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
-                WinHttpReceiveResponse(req, nullptr)) {
-                DWORD status = 0;
-                DWORD statusLen = sizeof(status);
-                WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                                    WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusLen, WINHTTP_NO_HEADER_INDEX);
-                if (status >= 200 && status < 400) {
-                    DWORD avail = 0;
-                    while (WinHttpQueryDataAvailable(req, &avail) && avail > 0) {
-                        const size_t prev = rawBytes.size();
-                        if (prev > 16ULL * 1024 * 1024) break;
-                        rawBytes.resize(prev + avail);
-                        DWORD read = 0;
-                        if (!WinHttpReadData(req, rawBytes.data() + prev, avail, &read)) break;
-                        rawBytes.resize(prev + read);
-                    }
-                    httpOk = !rawBytes.empty();
-                }
-            }
-            WinHttpCloseHandle(req);
-        }
-        WinHttpCloseHandle(conn);
-    }
-    WinHttpCloseHandle(session);
-
-    if (!httpOk) {
+    const platform::HttpResponse httpRes = platform::httpGet(imageUrl, timeoutMs, 16ULL * 1024ULL * 1024ULL);
+    if (!httpRes.ok() || httpRes.body.empty()) {
         return Result<VideoFrameBgra>::failure(makeError(MediaErrorCode::NetworkUnavailable, L"Failed to download thumbnail image."));
     }
+    const std::vector<std::uint8_t>& rawBytes = httpRes.body;
 
+    Result<VideoFrameBgra> decoded = Result<VideoFrameBgra>::failure(makeError(MediaErrorCode::DecoderFailure, L"Image decoding failed."));
+
+#ifdef _WIN32
     const HRESULT coHr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     const bool didInitCom = (coHr == S_OK || coHr == S_FALSE);
-
-    Result<VideoFrameBgra> decoded = Result<VideoFrameBgra>::failure(makeError(MediaErrorCode::DecoderFailure, L"WIC image decoding failed."));
     {
         Microsoft::WRL::ComPtr<IWICImagingFactory> factory;
         HRESULT hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory));
@@ -440,9 +395,9 @@ Result<VideoFrameBgra> MediaProber::decodeImageFromUrl(const std::wstring& image
             }
         }
     }
-
     if (didInitCom) CoUninitialize();
     if (decoded.succeeded()) return decoded;
+#endif
 
     // Fallback: decode in-memory bytes via FFmpeg AVIOContext (handles WebP/AVIF when WIC WebP codec is missing)
     struct MemBio {
@@ -662,8 +617,11 @@ VoidResult MediaProber::savePngFromBgra(const VideoFrameBgra& frame, const std::
         return VoidResult::failure(makeError(MediaErrorCode::InvalidSource, L"Empty image frame."));
     }
     std::error_code ec;
-    std::filesystem::create_directories(outputPath.parent_path(), ec);
+    if (!outputPath.parent_path().empty()) {
+        std::filesystem::create_directories(outputPath.parent_path(), ec);
+    }
 
+#ifdef _WIN32
     Microsoft::WRL::ComPtr<IWICImagingFactory> factory;
     HRESULT hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory));
     if (FAILED(hr)) {
@@ -695,6 +653,56 @@ VoidResult MediaProber::savePngFromBgra(const VideoFrameBgra& frame, const std::
         return VoidResult::failure(makeError(MediaErrorCode::RendererFailure, L"Failed to save PNG thumbnail.", L"WIC PNG encoding failed.", {}, hr));
     }
     return VoidResult::success();
+#else
+    const AVCodec* pngCodec = avcodec_find_encoder(AV_CODEC_ID_PNG);
+    if (!pngCodec) {
+        return VoidResult::failure(makeError(MediaErrorCode::RendererFailure, L"PNG encoder is unavailable in libavcodec."));
+    }
+    CodecContextGuard enc;
+    enc.ctx = avcodec_alloc_context3(pngCodec);
+    if (!enc.ctx) {
+        return VoidResult::failure(makeError(MediaErrorCode::RendererFailure, L"Failed to allocate PNG encoder context."));
+    }
+    enc.ctx->width = frame.width;
+    enc.ctx->height = frame.height;
+    enc.ctx->pix_fmt = AV_PIX_FMT_RGBA;
+    enc.ctx->time_base = {1, 25};
+    if (avcodec_open2(enc.ctx, pngCodec, nullptr) < 0) {
+        return VoidResult::failure(makeError(MediaErrorCode::RendererFailure, L"Could not initialize PNG encoder."));
+    }
+
+    FrameGuard avf;
+    avf.frame->format = AV_PIX_FMT_RGBA;
+    avf.frame->width = frame.width;
+    avf.frame->height = frame.height;
+    if (av_frame_get_buffer(avf.frame, 32) < 0) {
+        return VoidResult::failure(makeError(MediaErrorCode::RendererFailure, L"Failed to allocate PNG pixel buffer."));
+    }
+    SwsContext* sws = sws_getContext(frame.width, frame.height, AV_PIX_FMT_BGRA,
+                                     frame.width, frame.height, AV_PIX_FMT_RGBA,
+                                     SWS_POINT, nullptr, nullptr, nullptr);
+    if (!sws) {
+        return VoidResult::failure(makeError(MediaErrorCode::RendererFailure, L"Failed to initialize PNG color converter."));
+    }
+    const uint8_t* srcSlice[4] = {frame.pixels.data(), nullptr, nullptr, nullptr};
+    const int srcStride[4] = {frame.width * 4, 0, 0, 0};
+    sws_scale(sws, srcSlice, srcStride, 0, frame.height, avf.frame->data, avf.frame->linesize);
+    sws_freeContext(sws);
+
+    PacketGuard pkt;
+    if (avcodec_send_frame(enc.ctx, avf.frame) < 0 || avcodec_receive_packet(enc.ctx, pkt.pkt) < 0) {
+        return VoidResult::failure(makeError(MediaErrorCode::RendererFailure, L"PNG encoding failed."));
+    }
+    std::ofstream out(outputPath, std::ios::binary | std::ios::trunc);
+    if (!out) {
+        return VoidResult::failure(makeError(MediaErrorCode::AccessDenied, L"Could not open output PNG file.", outputPath.wstring()));
+    }
+    out.write(reinterpret_cast<const char*>(pkt.pkt->data), pkt.pkt->size);
+    if (!out.good()) {
+        return VoidResult::failure(makeError(MediaErrorCode::AccessDenied, L"Failed while writing PNG file."));
+    }
+    return VoidResult::success();
+#endif
 }
 
 }  // namespace aurora

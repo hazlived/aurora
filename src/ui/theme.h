@@ -1,23 +1,11 @@
 #pragma once
 
+#include "theme_tokens.h"
 #include "../settings/settings_store.h"
 #include <array>
 #include <windows.h>
 
 namespace aurora {
-
-enum class ThemeSurfaceStyle {
-    NeoBrutal = 0,
-    Skeuomorphic = 1,
-    LiquidGlass = 2,
-    Studio = 3
-};
-
-enum class ThemeCursorKind {
-    Arrow = 0,
-    Hand = 1,
-    SizeWE = 2
-};
 
 struct ThemePalette {
     COLORREF background;     // Main window canvas top/base
@@ -46,8 +34,6 @@ struct ThemePalette {
 };
 
 const ThemePalette& getThemePalette(ThemeMode mode, bool darkMode = false);
-const wchar_t* themeDisplayName(ThemeMode mode);
-std::array<ThemeMode, 4> allThemeModes();
 
 // Thread-local active render theme context so drawing primitives style boxes/buttons cleanly
 void setActiveRenderTheme(ThemeMode mode, bool darkMode = false);

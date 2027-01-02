@@ -3,8 +3,8 @@
 #include "../media/media_info.h"
 #include "../media/media_source.h"
 #include "../utilities/error.h"
-#include <windows.h>
 #include <array>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -68,11 +68,21 @@ struct VideoAdjustments {
     std::wstring targetPrim = L"auto";
 };
 
+using EngineCallback = std::function<void()>;
+
+struct EngineRenderHost {
+    void* nativeVideoWindow = nullptr;
+    void* nativeEventWindow = nullptr;
+    bool useOpenGl = false;
+    EngineCallback onWakeupCallback;
+    EngineCallback onRenderCallback;
+};
+
 struct PlaybackResult {
     MediaError error{};
 
     bool succeeded() const { return error.ok(); }
-    HRESULT code() const { return error.nativeCode; }
+    PlatformStatus code() const { return error.nativeCode; }
     std::wstring message() const { return error.userMessage; }
 
     static PlaybackResult success() { return {}; }
@@ -80,7 +90,7 @@ struct PlaybackResult {
         PlaybackResult r;
         r.error = std::move(err);
         if (r.error.code == MediaErrorCode::None) r.error.code = MediaErrorCode::Unknown;
-        if (SUCCEEDED(r.error.nativeCode)) r.error.nativeCode = E_FAIL;
+        if (r.error.nativeCode >= 0) r.error.nativeCode = StatusFail;
         return r;
     }
 };
@@ -90,7 +100,11 @@ public:
     virtual ~IPlaybackEngine() = default;
 
     // Lifecycle & core transport
-    virtual PlaybackResult initialize(HWND videoWindow, HWND eventWindow) = 0;
+    virtual PlaybackResult initialize(void* videoWindow, void* eventWindow) = 0;
+    virtual PlaybackResult initializeHost(const EngineRenderHost& host) = 0;
+    virtual PlaybackResult initializeOpenGl(const std::function<void*(const char*)>& getProcAddress) = 0;
+    virtual void releaseOpenGl() = 0;
+    virtual PlaybackResult renderOpenGlFrame(int fboId, int width, int height, bool flipY = true) = 0;
     virtual PlaybackResult openMedia(const MediaSource& source) = 0;
     virtual void closeMedia() = 0;
     virtual PlaybackResult play() = 0;
@@ -105,7 +119,7 @@ public:
     virtual MediaInfo mediaInfo() const = 0;
     virtual MediaError lastError() const = 0;
     virtual PlaybackStats playbackStats() const = 0;
-    virtual void handleEvent(PlaybackEvent event, HRESULT result) = 0;
+    virtual void handleEvent(PlaybackEvent event = PlaybackEvent::Other, PlatformStatus result = StatusOk) = 0;
     virtual void updateVideo(bool forceRedraw = false) = 0;
     virtual void shutdown() = 0;
 

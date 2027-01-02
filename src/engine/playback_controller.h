@@ -9,7 +9,11 @@ class PlaybackController {
 public:
     explicit PlaybackController(std::unique_ptr<IPlaybackEngine> engine);
 
-    PlaybackResult initialize(HWND videoWindow, HWND eventWindow);
+    PlaybackResult initialize(void* videoWindow, void* eventWindow);
+    PlaybackResult initializeHost(const EngineRenderHost& host);
+    PlaybackResult initializeOpenGl(const std::function<void*(const char*)>& getProcAddress);
+    void releaseOpenGl();
+    PlaybackResult renderOpenGlFrame(int fboId, int width, int height, bool flipY = true);
     PlaybackResult openMedia(const MediaSource& source);
     void closeMedia();
     PlaybackResult play();
@@ -25,7 +29,7 @@ public:
     MediaInfo mediaInfo() const;
     MediaError lastError() const;
     PlaybackStats playbackStats() const;
-    void handleEvent(PlaybackEvent event, HRESULT result);
+    void handleEvent(PlaybackEvent event = PlaybackEvent::Other, PlatformStatus result = StatusOk);
     void updateVideo(bool forceRedraw = false);
     void shutdown();
 

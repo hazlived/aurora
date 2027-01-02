@@ -698,25 +698,6 @@ void setActiveRenderTheme(ThemeMode mode, bool darkMode) {
 ThemeMode getActiveRenderTheme() { return g_activeTheme; }
 bool getActiveRenderDarkMode() { return g_activeDark; }
 
-const wchar_t* themeDisplayName(ThemeMode mode) {
-    switch (mode) {
-    case ThemeMode::NeoBrutal: return L"Neo-Brutalist (Default)";
-    case ThemeMode::Skeuomorphic: return L"Restrained Skeuomorphic";
-    case ThemeMode::LiquidGlass: return L"Liquid Glass";
-    case ThemeMode::Studio: return L"Minimal Studio";
-    }
-    return L"Neo-Brutalist (Default)";
-}
-
-std::array<ThemeMode, 4> allThemeModes() {
-    return {
-        ThemeMode::NeoBrutal,
-        ThemeMode::Skeuomorphic,
-        ThemeMode::LiquidGlass,
-        ThemeMode::Studio
-    };
-}
-
 const ThemePalette& getThemePalette(ThemeMode mode, bool darkMode) {
     static const ThemePalette neoBrutalLight{
         RGB(242, 239, 233),  // #F2EFE9 concrete canvas

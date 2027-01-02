@@ -1,9 +1,9 @@
 #include "profile_manager.h"
+#include "../platform/platform.h"
+#include "../utilities/ini_file.h"
 #include "../utilities/string_utils.h"
 
-#include <windows.h>
 #include <algorithm>
-#include <sstream>
 
 namespace aurora {
 namespace {
@@ -47,24 +47,25 @@ std::vector<PlaybackProfile> builtInProfiles() {
     return list;
 }
 
-std::wstring readIniStr(const wchar_t* sec, const wchar_t* key, const std::wstring& defVal, const std::wstring& p) {
-    wchar_t buf[512]{};
-    GetPrivateProfileStringW(sec, key, defVal.c_str(), buf, static_cast<DWORD>(std::size(buf)), p.c_str());
-    return buf;
+PlaybackProfile profileFromIni(const ini::Document& doc, const std::wstring& name, const std::wstring& scale) {
+    PlaybackProfile prof;
+    prof.name = name;
+    prof.description = ini::getString(doc, name, L"Description", L"Custom profile");
+    prof.video.scaleAlgorithm = scale;
+    prof.video.hwdecMode = ini::getString(doc, name, L"Hwdec", L"auto-safe");
+    prof.video.toneMapping = ini::getString(doc, name, L"ToneMapping", L"auto");
+    prof.video.brightness = ini::getInt(doc, name, L"Brightness", 0);
+    prof.video.contrast = ini::getInt(doc, name, L"Contrast", 0);
+    prof.video.saturation = ini::getInt(doc, name, L"Saturation", 0);
+    prof.equalizerEnabled = ini::getInt(doc, name, L"EqEnabled", 0) != 0;
+    prof.networkCacheMs = std::clamp<int>(ini::getInt(doc, name, L"CacheMs", 3000), 500, 60000);
+    return prof;
 }
 
 }  // namespace
 
 ProfileManager::ProfileManager(const std::filesystem::path& profilesIniPath) {
-    if (!profilesIniPath.empty()) {
-        iniPath_ = profilesIniPath;
-    } else {
-        wchar_t appData[MAX_PATH]{};
-        const DWORD len = GetEnvironmentVariableW(L"APPDATA", appData, MAX_PATH);
-        if (len > 0 && len < MAX_PATH) {
-            iniPath_ = std::filesystem::path(appData) / L"AuroraPlayer" / L"profiles.ini";
-        }
-    }
+    iniPath_ = profilesIniPath.empty() ? (platform::configDir() / L"profiles.ini") : profilesIniPath;
     if (!iniPath_.empty()) {
         std::error_code ec;
         std::filesystem::create_directories(iniPath_.parent_path(), ec);
@@ -77,19 +78,14 @@ std::vector<PlaybackProfile> ProfileManager::listProfiles() const {
     std::error_code ec;
     if (!std::filesystem::exists(iniPath_, ec)) return list;
 
-    wchar_t sections[8192]{};
-    const DWORD read = GetPrivateProfileSectionNamesW(sections, static_cast<DWORD>(std::size(sections)), iniPath_.wstring().c_str());
-    const wchar_t* cur = sections;
-    while (cur < sections + read && *cur) {
-        const std::wstring name(cur);
-        const auto res = getProfile(name);
-        if (res.succeeded()) {
-            // Replace if same name, else append
-            auto it = std::find_if(list.begin(), list.end(), [&](const PlaybackProfile& p) { return p.name == name; });
-            if (it != list.end()) *it = res.value;
-            else list.push_back(res.value);
-        }
-        cur += name.size() + 1;
+    const ini::Document doc = ini::parseFile(iniPath_);
+    for (const auto& [name, kv] : doc) {
+        const auto it = kv.find(L"Scale");
+        if (it == kv.end() || it->second.empty()) continue;
+        PlaybackProfile prof = profileFromIni(doc, name, it->second);
+        auto existing = std::find_if(list.begin(), list.end(), [&](const PlaybackProfile& p) { return p.name == name; });
+        if (existing != list.end()) *existing = std::move(prof);
+        else list.push_back(std::move(prof));
     }
     return list;
 }
@@ -102,47 +98,38 @@ Result<PlaybackProfile> ProfileManager::getProfile(const std::wstring& name) con
     if (iniPath_.empty()) {
         return Result<PlaybackProfile>::failure(makeError(MediaErrorCode::FileNotFound, L"Profile not found."));
     }
-    const std::wstring p = iniPath_.wstring();
-    const std::wstring check = readIniStr(name.c_str(), L"Scale", L"", p);
+    const ini::Document doc = ini::parseFile(iniPath_);
+    const std::wstring check = ini::getString(doc, name, L"Scale");
     if (check.empty()) {
         return Result<PlaybackProfile>::failure(makeError(MediaErrorCode::FileNotFound, L"Profile not found: " + name));
     }
-
-    PlaybackProfile prof;
-    prof.name = name;
-    prof.description = readIniStr(name.c_str(), L"Description", L"Custom profile", p);
-    prof.video.scaleAlgorithm = check;
-    prof.video.hwdecMode = readIniStr(name.c_str(), L"Hwdec", L"auto-safe", p);
-    prof.video.toneMapping = readIniStr(name.c_str(), L"ToneMapping", L"auto", p);
-    prof.video.brightness = GetPrivateProfileIntW(name.c_str(), L"Brightness", 0, p.c_str());
-    prof.video.contrast = GetPrivateProfileIntW(name.c_str(), L"Contrast", 0, p.c_str());
-    prof.video.saturation = GetPrivateProfileIntW(name.c_str(), L"Saturation", 0, p.c_str());
-    prof.equalizerEnabled = GetPrivateProfileIntW(name.c_str(), L"EqEnabled", 0, p.c_str()) != 0;
-    prof.networkCacheMs = std::clamp<int>(GetPrivateProfileIntW(name.c_str(), L"CacheMs", 3000, p.c_str()), 500, 60000);
-    return Result<PlaybackProfile>::success(std::move(prof));
+    return Result<PlaybackProfile>::success(profileFromIni(doc, name, check));
 }
 
 VoidResult ProfileManager::saveCustomProfile(const PlaybackProfile& profile) {
     if (iniPath_.empty() || profile.name.empty()) {
         return VoidResult::failure(makeError(MediaErrorCode::InvalidSource, L"Profile name is required."));
     }
-    const std::wstring p = iniPath_.wstring();
-    const wchar_t* sec = profile.name.c_str();
-    WritePrivateProfileStringW(sec, L"Description", profile.description.c_str(), p.c_str());
-    WritePrivateProfileStringW(sec, L"Scale", profile.video.scaleAlgorithm.c_str(), p.c_str());
-    WritePrivateProfileStringW(sec, L"Hwdec", profile.video.hwdecMode.c_str(), p.c_str());
-    WritePrivateProfileStringW(sec, L"ToneMapping", profile.video.toneMapping.c_str(), p.c_str());
-    WritePrivateProfileStringW(sec, L"Brightness", std::to_wstring(profile.video.brightness).c_str(), p.c_str());
-    WritePrivateProfileStringW(sec, L"Contrast", std::to_wstring(profile.video.contrast).c_str(), p.c_str());
-    WritePrivateProfileStringW(sec, L"Saturation", std::to_wstring(profile.video.saturation).c_str(), p.c_str());
-    WritePrivateProfileStringW(sec, L"EqEnabled", profile.equalizerEnabled ? L"1" : L"0", p.c_str());
-    WritePrivateProfileStringW(sec, L"CacheMs", std::to_wstring(profile.networkCacheMs).c_str(), p.c_str());
+    ini::Document doc = ini::parseFile(iniPath_);
+    const std::wstring& sec = profile.name;
+    ini::setString(doc, sec, L"Description", profile.description);
+    ini::setString(doc, sec, L"Scale", profile.video.scaleAlgorithm);
+    ini::setString(doc, sec, L"Hwdec", profile.video.hwdecMode);
+    ini::setString(doc, sec, L"ToneMapping", profile.video.toneMapping);
+    ini::setString(doc, sec, L"Brightness", std::to_wstring(profile.video.brightness));
+    ini::setString(doc, sec, L"Contrast", std::to_wstring(profile.video.contrast));
+    ini::setString(doc, sec, L"Saturation", std::to_wstring(profile.video.saturation));
+    ini::setString(doc, sec, L"EqEnabled", profile.equalizerEnabled ? L"1" : L"0");
+    ini::setString(doc, sec, L"CacheMs", std::to_wstring(profile.networkCacheMs));
+    ini::writeFile(iniPath_, doc);
     return VoidResult::success();
 }
 
 VoidResult ProfileManager::deleteCustomProfile(const std::wstring& name) {
     if (iniPath_.empty()) return VoidResult::success();
-    WritePrivateProfileStringW(name.c_str(), nullptr, nullptr, iniPath_.wstring().c_str());
+    ini::Document doc = ini::parseFile(iniPath_);
+    ini::removeSection(doc, name);
+    ini::writeFile(iniPath_, doc);
     return VoidResult::success();
 }
 

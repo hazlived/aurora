@@ -1,0 +1,35 @@
+Source: aurora-player
+Section: video
+Priority: optional
+Maintainer: Aurora Player Maintainers <maintainers@example.invalid>
+Rules-Requires-Root: no
+Build-Depends: debhelper-compat (= 13),
+               cmake (>= 3.24),
+               ninja-build,
+               pkg-config,
+               libmpv-dev,
+               libgtk-4-dev,
+               libcairo2-dev,
+               libpango1.0-dev,
+               libepoxy-dev,
+               libavformat-dev,
+               libavcodec-dev,
+               libavutil-dev,
+               libswscale-dev,
+               libswresample-dev,
+               libsqlite3-dev,
+               libcurl4-openssl-dev,
+               libsecret-1-dev
+Standards-Version: 4.6.2
+Homepage: https://github.com/hazlived/aurora
+
+Package: aurora-player
+Architecture: amd64 arm64
+Depends: ${shlibs:Depends}, ${misc:Depends}
+Recommends: ffmpeg, yt-dlp, libsecret-1-0
+Description: Fast lightweight native libmpv media player
+ Aurora is a fast C++20/GTK4 media player powered by libmpv and FFmpeg,
+ supporting local video/audio libraries, network streams, YouTube URLs via
+ yt-dlp (with browser session cookie support), MPRIS2 media keys, and four
+ selectable themes (Neo-Brutalist, Restrained Skeuomorphic, Liquid Glass,
+ and Minimal Studio) in both light and dark modes.

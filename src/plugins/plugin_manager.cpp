@@ -1,10 +1,9 @@
 #include "plugin_manager.h"
-#include "../streaming/ytdlp_resolver.h"
+#include "../platform/platform.h"
+#include "../utilities/ini_file.h"
 #include "../utilities/logger.h"
 #include "../utilities/string_utils.h"
 
-#include <windows.h>
-#include <chrono>
 #include <fstream>
 
 namespace aurora {
@@ -26,11 +25,7 @@ std::string jsonField(const std::string& json, const std::string& key) {
 }  // namespace
 
 PluginManager::PluginManager(const std::filesystem::path& pluginsRoot, const std::filesystem::path& trustIniPath) {
-    wchar_t appData[MAX_PATH]{};
-    const DWORD len = GetEnvironmentVariableW(L"APPDATA", appData, MAX_PATH);
-    const std::filesystem::path base = (len > 0 && len < MAX_PATH)
-        ? (std::filesystem::path(appData) / L"AuroraPlayer")
-        : std::filesystem::current_path();
+    const std::filesystem::path base = platform::configDir();
     pluginsRoot_ = pluginsRoot.empty() ? (base / L"plugins") : pluginsRoot;
     trustIniPath_ = trustIniPath.empty() ? (base / L"plugins_trust.ini") : trustIniPath;
 
@@ -46,6 +41,7 @@ std::vector<PluginManifest> PluginManager::discoverPlugins() const {
         return list;
     }
 
+    const ini::Document trustDoc = ini::parseFile(trustIniPath_);
     for (const auto& entry : std::filesystem::directory_iterator(pluginsRoot_, ec)) {
         if (!entry.is_directory(ec)) continue;
         const auto manifestPath = entry.path() / L"manifest.json";
@@ -65,9 +61,8 @@ std::vector<PluginManifest> PluginManager::discoverPlugins() const {
         m.permissions = fromUtf8(jsonField(json, "permissions"));
         m.directory = entry.path();
 
-        const std::wstring trustPath = trustIniPath_.wstring();
-        m.trusted = GetPrivateProfileIntW(m.id.c_str(), L"Trusted", 0, trustPath.c_str()) != 0;
-        m.enabled = m.trusted && (GetPrivateProfileIntW(m.id.c_str(), L"Enabled", 0, trustPath.c_str()) != 0);
+        m.trusted = ini::getInt(trustDoc, m.id, L"Trusted", 0) != 0;
+        m.enabled = m.trusted && (ini::getInt(trustDoc, m.id, L"Enabled", 0) != 0);
         list.push_back(std::move(m));
     }
     return list;
@@ -81,9 +76,10 @@ VoidResult PluginManager::setPluginEnabled(const std::wstring& pluginId, bool en
             L"Enabling a plugin requires explicit user trust confirmation.",
             L"Untrusted plugins are disabled by default."));
     }
-    const std::wstring p = trustIniPath_.wstring();
-    if (userConfirmedTrust) WritePrivateProfileStringW(pluginId.c_str(), L"Trusted", L"1", p.c_str());
-    WritePrivateProfileStringW(pluginId.c_str(), L"Enabled", enabled ? L"1" : L"0", p.c_str());
+    ini::Document trustDoc = ini::parseFile(trustIniPath_);
+    if (userConfirmedTrust) ini::setString(trustDoc, pluginId, L"Trusted", L"1");
+    ini::setString(trustDoc, pluginId, L"Enabled", enabled ? L"1" : L"0");
+    ini::writeFile(trustIniPath_, trustDoc);
     Logger::info(L"Plugin '" + pluginId + (enabled ? L"' enabled by user." : L"' disabled."));
     return VoidResult::success();
 }
@@ -104,62 +100,25 @@ Result<std::wstring> PluginManager::executePlugin(const PluginManifest& plugin, 
         return Result<std::wstring>::failure(makeError(MediaErrorCode::FileNotFound, L"Plugin entrypoint not found."));
     }
 
-    std::wstring cmdLine = YtdlpResolver::quoteWin32Arg(entryPath.wstring()) + L" " +
-                           YtdlpResolver::quoteWin32Arg(eventName) + L" " +
-                           YtdlpResolver::quoteWin32Arg(payload);
+    platform::ProcessOptions opts;
+    opts.timeoutSeconds = 5;
+    opts.maxStdoutBytes = 65536;
+    opts.workingDirectory = plugin.directory;
+    opts.mergeStderrToStdout = true;
 
-    SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
-    HANDLE outRead = nullptr, outWrite = nullptr;
-    if (!CreatePipe(&outRead, &outWrite, &sa, 0)) {
-        return Result<std::wstring>::failure(makeError(MediaErrorCode::Unknown, L"Failed to create plugin pipe."));
-    }
-    SetHandleInformation(outRead, HANDLE_FLAG_INHERIT, 0);
-
-    STARTUPINFOW si{sizeof(si)};
-    si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
-    si.hStdOutput = outWrite;
-    si.hStdError = outWrite;
-    si.wShowWindow = SW_HIDE;
-
-    PROCESS_INFORMATION pi{};
-    const BOOL ok = CreateProcessW(entryPath.c_str(), cmdLine.data(), nullptr, nullptr, TRUE,
-                                   CREATE_NO_WINDOW, nullptr, plugin.directory.c_str(), &si, &pi);
-    CloseHandle(outWrite);
-    if (!ok) {
-        CloseHandle(outRead);
+    const platform::ProcessResult res = platform::runProcess(entryPath, {eventName, payload}, opts);
+    if (!res.started) {
         return Result<std::wstring>::failure(makeError(MediaErrorCode::Unknown, L"Failed to start plugin process."));
     }
-
-    const DWORD wait = WaitForSingleObject(pi.hProcess, 5000);
-    if (wait == WAIT_TIMEOUT) {
-        TerminateProcess(pi.hProcess, 1);
-        CloseHandle(pi.hProcess);
-        CloseHandle(pi.hThread);
-        CloseHandle(outRead);
+    if (res.timedOut) {
         return Result<std::wstring>::failure(makeError(MediaErrorCode::Timeout, L"Plugin execution timed out (5s limit)."));
     }
-
-    std::string out;
-    char buf[1024];
-    DWORD rd = 0;
-    DWORD avail = 0;
-    while (PeekNamedPipe(outRead, nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
-        if (!ReadFile(outRead, buf, sizeof(buf), &rd, nullptr) || rd == 0) break;
-        out.append(buf, rd);
-        if (out.size() > 65536) break;
+    if (res.exitCode != 0) {
+        Logger::warn(L"Plugin '" + plugin.id + L"' exited with error " + std::to_wstring(res.exitCode));
+        return Result<std::wstring>::failure(
+            makeError(MediaErrorCode::Unknown, L"Plugin failed safely.", platform::decodeProcessOutput(res.stdoutData)));
     }
-
-    DWORD exitCode = 1;
-    GetExitCodeProcess(pi.hProcess, &exitCode);
-    CloseHandle(pi.hProcess);
-    CloseHandle(pi.hThread);
-    CloseHandle(outRead);
-
-    if (exitCode != 0) {
-        Logger::warn(L"Plugin '" + plugin.id + L"' exited with error " + std::to_wstring(exitCode));
-        return Result<std::wstring>::failure(makeError(MediaErrorCode::Unknown, L"Plugin failed safely.", fromUtf8(out)));
-    }
-    return Result<std::wstring>::success(fromUtf8(out));
+    return Result<std::wstring>::success(platform::decodeProcessOutput(res.stdoutData));
 }
 
 }  // namespace aurora

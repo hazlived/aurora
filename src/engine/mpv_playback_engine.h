@@ -1,11 +1,14 @@
 #pragma once
 
 #include "playback_engine.h"
+#ifdef _WIN32
+#include <windows.h>
 #include <d3d11.h>
 #include <dxgi1_2.h>
+#include <wrl/client.h>
+#endif
 #include <mpv/client.h>
 #include <mpv/render.h>
-#include <wrl/client.h>
 #include <array>
 #include <atomic>
 #include <deque>
@@ -18,7 +21,11 @@ class MpvPlaybackEngine final : public IPlaybackEngine {
 public:
     ~MpvPlaybackEngine() override;
 
-    PlaybackResult initialize(HWND videoWindow, HWND eventWindow) override;
+    PlaybackResult initialize(void* videoWindow, void* eventWindow) override;
+    PlaybackResult initializeHost(const EngineRenderHost& host) override;
+    PlaybackResult initializeOpenGl(const std::function<void*(const char*)>& getProcAddress) override;
+    void releaseOpenGl() override;
+    PlaybackResult renderOpenGlFrame(int fboId, int width, int height, bool flipY = true) override;
     PlaybackResult openMedia(const MediaSource& source) override;
     void closeMedia() override;
     PlaybackResult play() override;
@@ -33,7 +40,7 @@ public:
     MediaInfo mediaInfo() const override;
     MediaError lastError() const override { return lastError_; }
     PlaybackStats playbackStats() const override;
-    void handleEvent(PlaybackEvent event, HRESULT result) override;
+    void handleEvent(PlaybackEvent event = PlaybackEvent::Other, PlatformStatus result = StatusOk) override;
     void updateVideo(bool forceRedraw = false) override;
     void shutdown() override;
 
@@ -73,9 +80,11 @@ public:
 private:
     static void onWakeup(void* context);
     static void onRenderUpdate(void* context);
+#ifdef _WIN32
     PlaybackResult createD3DDevice();
     PlaybackResult createSwapChain();
     PlaybackResult resizeSwapChain(UINT width, UINT height);
+#endif
     PlaybackResult runCommand(const char** args, const wchar_t* userMessage);
     PlaybackResult setPropertyStr(const char* name, const std::string& value, const wchar_t* userMessage);
     PlaybackResult setPropertyStringList(const char* name, const std::vector<std::string>& items);
@@ -85,15 +94,18 @@ private:
     void releaseVideoResources();
     std::wstring recentMpvLogs() const;
 
+    EngineRenderHost host_{};
+#ifdef _WIN32
     HWND videoWindow_{};
     HWND eventWindow_{};
-    mpv_handle* player_{};
-    mpv_render_context* renderContext_{};
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> deviceContext_;
     Microsoft::WRL::ComPtr<IDXGISwapChain1> swapChain_;
     UINT surfaceWidth_{};
     UINT surfaceHeight_{};
+#endif
+    mpv_handle* player_{};
+    mpv_render_context* renderContext_{};
     std::atomic_bool wakeupPending_{};
     std::atomic_bool renderPending_{};
     MediaInfo cachedInfo_{};

@@ -4,8 +4,18 @@ namespace aurora {
 
 PlaybackController::PlaybackController(std::unique_ptr<IPlaybackEngine> engine) : engine_(std::move(engine)) {}
 
-PlaybackResult PlaybackController::initialize(HWND videoWindow, HWND eventWindow) {
+PlaybackResult PlaybackController::initialize(void* videoWindow, void* eventWindow) {
     return engine_->initialize(videoWindow, eventWindow);
+}
+PlaybackResult PlaybackController::initializeHost(const EngineRenderHost& host) {
+    return engine_->initializeHost(host);
+}
+PlaybackResult PlaybackController::initializeOpenGl(const std::function<void*(const char*)>& getProcAddress) {
+    return engine_->initializeOpenGl(getProcAddress);
+}
+void PlaybackController::releaseOpenGl() { engine_->releaseOpenGl(); }
+PlaybackResult PlaybackController::renderOpenGlFrame(int fboId, int width, int height, bool flipY) {
+    return engine_->renderOpenGlFrame(fboId, width, height, flipY);
 }
 PlaybackResult PlaybackController::openMedia(const MediaSource& source) { return engine_->openMedia(source); }
 void PlaybackController::closeMedia() { engine_->closeMedia(); }
@@ -21,7 +31,7 @@ PlaybackState PlaybackController::state() const { return engine_->state(); }
 MediaInfo PlaybackController::mediaInfo() const { return engine_->mediaInfo(); }
 MediaError PlaybackController::lastError() const { return engine_->lastError(); }
 PlaybackStats PlaybackController::playbackStats() const { return engine_->playbackStats(); }
-void PlaybackController::handleEvent(PlaybackEvent event, HRESULT result) { engine_->handleEvent(event, result); }
+void PlaybackController::handleEvent(PlaybackEvent event, PlatformStatus result) { engine_->handleEvent(event, result); }
 void PlaybackController::updateVideo(bool forceRedraw) { engine_->updateVideo(forceRedraw); }
 void PlaybackController::shutdown() { if (engine_) engine_->shutdown(); }
 
