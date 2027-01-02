@@ -51,6 +51,9 @@ private:
         HitToolbarDarkToggle,
         HitToolbarDrawerToggle,
         HitToolbarOpen,
+        HitMinBtn,
+        HitTheaterBtn,
+        HitCloseBtn,
         HitBtnPrev10,
         HitBtnPlayPause,
         HitBtnNext10,
@@ -76,6 +79,8 @@ private:
         HitSideAddFile,
         HitSideAddUrl,
         HitSideScanLib,
+        HitPipPlayPause,
+        HitPipMaximize,
         HitDrawerItemBase = 1000
     };
 
@@ -94,6 +99,8 @@ private:
 
     void loadInitialSettings();
     void saveCurrentSettings() const;
+    void saveResumePosition(bool atEnd);
+    void restoreResumePositionIfEnabled();
     void applyThemeToWindow();
     void syncCursor(ThemeCursorKind kind);
     void syncEngineFromSettings();
@@ -101,6 +108,8 @@ private:
     void startPlaybackForItem(const PlaylistItem& item);
     void openSingleSourceAsync(const std::wstring& source, bool autoPlay);
     void showToast(const std::wstring& text);
+    void showAboutDialog();
+    void showVideoContextMenu(double x, double y);
 
     void onEngineWakeup();
     void onGlRenderNeeded();
@@ -108,21 +117,24 @@ private:
 
     void updateStatusCaches();
     void updateFullscreenOverlayVisibility();
+    void updatePipOverlayVisibility();
+    void updateAudioHudVisibility();
     void toggleFullscreen();
     void toggleTheaterMode();
-    void togglePipMode();
+    void togglePipMode(bool forceMaximizeOnExit = false);
     void toggleDrawerVisible();
 
     // Cairo Draw handlers
     void drawTopChrome(cairo_t* cr, int width, int height);
     void drawTransportDeck(cairo_t* cr, int width, int height, bool overlayMode);
     void drawAudioDiscStage(cairo_t* cr, int width, int height);
+    void drawPipOverlay(cairo_t* cr, int width, int height);
     void drawHoverPreview(cairo_t* cr, int width, int height);
     void drawDrawerContent(cairo_t* cr, int width, int height);
 
     void showDropdownMenuForZone(int zone, const CairoRect& anchorRect);
     HitZone hitTestTargets(const std::vector<HitTarget>& targets, double x, double y, int* outIdx = nullptr) const;
-    void handleTransportClick(int zone);
+    void handleTransportClick(int zone, const CairoRect& zoneRect, bool overlayMode);
     void handleTopChromeClick(int zone);
     void handleDrawerClick(int zone, int itemIndex);
     void handleSeekClickOrDrag(double x, double width, bool commit);
@@ -131,8 +143,9 @@ private:
 
     void requestHoverPreviewAsync(double targetSec, double durationSec);
     void requestAudioArtAsync(const std::wstring& sourcePath, const std::wstring& thumbUrl);
+    void requestQueueThumbAsync(const std::wstring& sourcePath);
     cairo_surface_t* makeSurfaceFromBgra(const VideoFrameBgra& frame);
-    cairo_surface_t* getOrLoadDrawerThumb(const std::wstring& thumbPath);
+    cairo_surface_t* getOrLoadDrawerThumb(const std::wstring& thumbPathOrVideo);
 
     static std::string formatDuration(double sec);
 
@@ -144,6 +157,7 @@ private:
     GtkWidget* stageOverlay_ = nullptr;
     GtkWidget* glArea_ = nullptr;
     GtkWidget* audioHudArea_ = nullptr;
+    GtkWidget* pipOverlayBar_ = nullptr;
     GtkWidget* hoverPreviewArea_ = nullptr;
     GtkWidget* fsOverlayBar_ = nullptr;
     GtkWidget* splitterHandle_ = nullptr;
@@ -166,6 +180,7 @@ private:
     std::vector<HitTarget> transportTargets_;
     std::vector<HitTarget> fsTargets_;
     std::vector<HitTarget> drawerTargets_;
+    std::vector<HitTarget> pipTargets_;
     CairoRect activeSeekRect_{};
     CairoRect activeVolRect_{};
     CairoRect fsSeekRect_{};
@@ -178,7 +193,10 @@ private:
     bool theaterMode_ = false;
     bool pipMode_ = false;
     bool fsControlsVisible_ = true;
+    bool pipOverlayVisible_ = true;
     bool showRemainingTime_ = false;
+    bool statsOsdEnabled_ = false;
+    bool resumeRestoredForCurrent_ = false;
 
     int hoverZone_ = HitNone;
     int hoverIndex_ = -1;
@@ -197,12 +215,18 @@ private:
     bool subtitlesEnabled_ = true;
     bool endedAtNaturalEof_ = false;
     bool pendingAutoPlay_ = false;
+    int savedPrePipW_ = 1280;
+    int savedPrePipH_ = 760;
 
+    std::wstring currentSourceLocation_;
     std::wstring currentSourceTitle_;
     std::wstring activeToastText_;
     gint64 toastExpireUs_ = 0;
     gint64 lastMouseMoveUs_ = 0;
     double discAngleRad_ = 0.0;
+    double discVelRadPerFrame_ = 0.0;
+    double tonearmBlend_ = 0.0;
+    int busyTick_ = 0;
     gint64 lastTickUs_ = 0;
 
     bool hasMediaLoaded_ = false;
@@ -223,6 +247,7 @@ private:
     std::wstring audioCoverSource_;
 
     std::unordered_map<std::wstring, CachedThumb> drawerThumbs_;
+    std::unordered_map<std::wstring, bool> thumbPending_;
     std::vector<LibraryItemRecord> libraryCache_;
     std::vector<ChapterInfo> chaptersCache_;
     MediaInfo mediaInfoCache_{};

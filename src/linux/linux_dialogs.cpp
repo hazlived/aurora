@@ -1,7 +1,9 @@
 #include "linux_dialogs.h"
 #include "cairo_theme.h"
 #include "linux_integration.h"
+#include "../media/media_source.h"
 #include "../platform/platform.h"
+#include "../streaming/credential_store.h"
 #include "../utilities/logger.h"
 #include "../utilities/media_tasks.h"
 #include "../utilities/string_utils.h"
@@ -14,6 +16,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <thread>
 
 namespace aurora::linux_ui {
 namespace {
@@ -266,6 +269,35 @@ std::vector<std::wstring> parsePickerFiles(GtkWindow* parent, bool folder, bool 
     return result;
 }
 
+bool isValidShortcutToken(const std::wstring& keyText) {
+    std::wstring rem = trim(keyText);
+    if (rem.empty()) return false;
+    auto stripMod = [&](const std::wstring& pref) {
+        if (toLower(rem).rfind(pref, 0) == 0) {
+            rem = trim(rem.substr(pref.size()));
+            return true;
+        }
+        return false;
+    };
+    for (int i = 0; i < 3; ++i) {
+        if (!stripMod(L"ctrl+") && !stripMod(L"shift+") && !stripMod(L"alt+")) break;
+    }
+    const std::wstring low = toLower(rem);
+    if (low == L"space" || low == L"left" || low == L"right" || low == L"up" || low == L"down" ||
+        low == L"esc" || low == L"escape" || low == L"pgup" || low == L"pageup" ||
+        low == L"pgdn" || low == L"pagedown" || low == L"enter" || low == L"return" ||
+        low == L"[" || low == L"]" || low == L"." || low == L",") {
+        return true;
+    }
+    if (low.size() >= 2 && low[0] == L'f') {
+        try {
+            const int fn = std::stoi(low.substr(1));
+            return fn >= 1 && fn <= 12;
+        } catch (...) { return false; }
+    }
+    return low.size() == 1 && ((low[0] >= L'a' && low[0] <= L'z') || (low[0] >= L'0' && low[0] <= L'9'));
+}
+
 }  // namespace
 
 void syncDialogThemeCss(ThemeMode mode, bool darkMode) {
@@ -381,17 +413,63 @@ bool showErrorDialog(GtkWindow* parent, const MediaError& err, bool offerCookieR
 }
 
 bool showOpenUrlDialog(GtkWindow* parent, AppSettings& settings, std::wstring& outUrl) {
-    ScopedGtkWindow scoped{createThemedDialogWindow(parent, "Open Network Stream or Media URL", 530, 270)};
-    GtkWidget* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+    ScopedGtkWindow scoped{createThemedDialogWindow(parent, "Open Network Stream / URL", 580, 520)};
+    GtkWidget* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     gtk_widget_set_margin_top(box, 14);
     gtk_widget_set_margin_bottom(box, 14);
     gtk_widget_set_margin_start(box, 14);
     gtk_widget_set_margin_end(box, 14);
 
+    GtkWidget* urlRow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     GtkWidget* urlEntry = gtk_entry_new();
     gtk_entry_set_placeholder_text(GTK_ENTRY(urlEntry), "https://... or rtsp://...");
     if (!outUrl.empty()) gtk_editable_set_text(GTK_EDITABLE(urlEntry), toUtf8(outUrl).c_str());
-    gtk_box_append(GTK_BOX(box), makeRow("Media / YouTube URL:", urlEntry));
+    gtk_widget_set_hexpand(urlEntry, TRUE);
+    GtkWidget* pasteBtn = gtk_button_new_with_label("Paste");
+    g_signal_connect(pasteBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+        GtkWidget* entry = static_cast<GtkWidget*>(d);
+        if (GdkDisplay* disp = gdk_display_get_default()) {
+            if (GdkClipboard* cb = gdk_display_get_clipboard(disp)) {
+                gdk_clipboard_read_text_async(cb, nullptr, +[](GObject* src, GAsyncResult* res, gpointer ed) {
+                    GError* err = nullptr;
+                    if (char* txt = gdk_clipboard_read_text_finish(GDK_CLIPBOARD(src), res, &err)) {
+                        gtk_editable_set_text(GTK_EDITABLE(ed), toUtf8(trim(fromUtf8(txt))).c_str());
+                        g_free(txt);
+                    }
+                    if (err) g_error_free(err);
+                }, entry);
+            }
+        }
+    }), urlEntry);
+    gtk_box_append(GTK_BOX(urlRow), urlEntry);
+    gtk_box_append(GTK_BOX(urlRow), pasteBtn);
+    gtk_box_append(GTK_BOX(box), makeRow("Media / Stream URL:", urlRow));
+
+    GtkWidget* cacheSpin = gtk_spin_button_new_with_range(500, 60000, 250);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(cacheSpin), settings.networkCacheMs);
+    gtk_box_append(GTK_BOX(box), makeRow("Network Cache (ms):", cacheSpin));
+
+    GtkWidget* timeoutSpin = gtk_spin_button_new_with_range(2, 120, 1);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(timeoutSpin), settings.networkTimeoutSec);
+    gtk_box_append(GTK_BOX(box), makeRow("Timeout (seconds):", timeoutSpin));
+
+    GtkWidget* proxyEntry = gtk_entry_new();
+    gtk_editable_set_text(GTK_EDITABLE(proxyEntry), toUtf8(settings.proxyUrl).c_str());
+    gtk_box_append(GTK_BOX(box), makeRow("HTTP Proxy (optional):", proxyEntry));
+
+    GtkWidget* uaEntry = gtk_entry_new();
+    gtk_editable_set_text(GTK_EDITABLE(uaEntry), toUtf8(settings.userAgent).c_str());
+    gtk_box_append(GTK_BOX(box), makeRow("User-Agent (optional):", uaEntry));
+
+    GtkWidget* refEntry = gtk_entry_new();
+    gtk_box_append(GTK_BOX(box), makeRow("Referer (optional):", refEntry));
+
+    GtkWidget* userEntry = gtk_entry_new();
+    gtk_box_append(GTK_BOX(box), makeRow("Username (optional):", userEntry));
+
+    GtkWidget* passEntry = gtk_entry_new();
+    gtk_entry_set_visibility(GTK_ENTRY(passEntry), FALSE);
+    gtk_box_append(GTK_BOX(box), makeRow("Password (optional):", passEntry));
 
     const char* browsers[] = {"(None)", "firefox", "chrome", "chromium", "brave", "edge", "vivaldi", "opera", nullptr};
     GtkWidget* browserDd = gtk_drop_down_new_from_strings(browsers);
@@ -408,24 +486,25 @@ bool showOpenUrlDialog(GtkWindow* parent, AppSettings& settings, std::wstring& o
     auto* bctx = new BrowseCtx{scoped.win, cookieEntry};
     g_signal_connect_data(browseBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
         auto* bc = static_cast<BrowseCtx*>(d);
-        const std::wstring f = pickSingleFile(bc->win, "Select cookies.txt", {"*.txt"});
+        const std::wstring f = pickSingleFile(bc->win, "Select Netscape cookies.txt File", {"*.txt"});
         if (!f.empty()) gtk_editable_set_text(GTK_EDITABLE(bc->entry), toUtf8(f).c_str());
     }), bctx, [](gpointer d, GClosure*) { delete static_cast<BrowseCtx*>(d); }, static_cast<GConnectFlags>(0));
     gtk_box_append(GTK_BOX(cookieRow), cookieEntry);
     gtk_box_append(GTK_BOX(cookieRow), browseBtn);
-    gtk_box_append(GTK_BOX(box), makeRow("Cookies file:", cookieRow));
+    gtk_box_append(GTK_BOX(box), makeRow("Cookies file (optional):", cookieRow));
 
-    GtkWidget* hint = gtk_label_new("Tip: Firefox works while open on Linux; Chrome/Chromium/Brave may require closing or an exported cookies.txt.");
-    gtk_label_set_wrap(GTK_LABEL(hint), TRUE);
-    gtk_label_set_xalign(GTK_LABEL(hint), 0.0f);
-    gtk_widget_add_css_class(hint, "dim-label");
-    gtk_box_append(GTK_BOX(box), hint);
+    GtkWidget* saveCredChk = gtk_check_button_new_with_label("Save credentials securely (System Keyring / libsecret)");
+    gtk_box_append(GTK_BOX(box), saveCredChk);
+
+    GtkWidget* resolveChk = gtk_check_button_new_with_label("Auto-resolve web pages (YouTube, Twitch, Vimeo, etc.)");
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(resolveChk), TRUE);
+    gtk_box_append(GTK_BOX(box), resolveChk);
 
     ModalLoopState st{};
     GtkWidget* bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_widget_set_halign(bar, GTK_ALIGN_END);
     GtkWidget* cancelBtn = gtk_button_new_with_label("Cancel");
-    GtkWidget* openBtn = gtk_button_new_with_label("Open URL");
+    GtkWidget* openBtn = gtk_button_new_with_label("Open");
     gtk_widget_add_css_class(openBtn, "suggested-action");
     g_signal_connect(cancelBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
         auto* s = static_cast<ModalLoopState*>(d);
@@ -449,12 +528,38 @@ bool showOpenUrlDialog(GtkWindow* parent, AppSettings& settings, std::wstring& o
     runModalLoop(scoped.win, st);
     if (!st.accepted) return false;
 
-    outUrl = trim(fromUtf8(gtk_editable_get_text(GTK_EDITABLE(urlEntry))));
+    outUrl = MediaSource::normalizeUrlInput(trim(fromUtf8(gtk_editable_get_text(GTK_EDITABLE(urlEntry)))));
+    if (outUrl.empty()) return false;
+
+    settings.networkCacheMs = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(cacheSpin));
+    settings.networkTimeoutSec = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(timeoutSpin));
+    settings.proxyUrl = trim(fromUtf8(gtk_editable_get_text(GTK_EDITABLE(proxyEntry))));
+    settings.userAgent = trim(fromUtf8(gtk_editable_get_text(GTK_EDITABLE(uaEntry))));
     const guint bIdx = gtk_drop_down_get_selected(GTK_DROP_DOWN(browserDd));
     settings.ytdlpCookiesBrowser = (bIdx > 0 && bIdx < kBrowserCookieChoices.size())
         ? fromUtf8(kBrowserCookieChoices[bIdx]) : L"";
     settings.ytdlpCookiesFile = trim(fromUtf8(gtk_editable_get_text(GTK_EDITABLE(cookieEntry))));
-    return !outUrl.empty();
+
+    std::wstring credUser = trim(fromUtf8(gtk_editable_get_text(GTK_EDITABLE(userEntry))));
+    std::wstring credPass = fromUtf8(gtk_editable_get_text(GTK_EDITABLE(passEntry)));
+    const std::wstring targetKey = CredentialStore::targetKeyForUrl(outUrl);
+    if (gtk_check_button_get_active(GTK_CHECK_BUTTON(saveCredChk)) && !credUser.empty()) {
+        CredentialStore::save(targetKey, {credUser, credPass});
+    } else if (credUser.empty()) {
+        const auto savedCred = CredentialStore::load(targetKey);
+        if (savedCred.succeeded()) {
+            credUser = savedCred.value.username;
+            credPass = savedCred.value.password;
+        }
+    }
+    if (!credUser.empty()) {
+        const size_t schemePos = outUrl.find(L"://");
+        if (schemePos != std::wstring::npos && outUrl.find(L'@', schemePos + 3) == std::wstring::npos) {
+            const std::wstring auth = credPass.empty() ? (credUser + L"@") : (credUser + L":" + credPass + L"@");
+            outUrl.insert(schemePos + 3, auth);
+        }
+    }
+    return true;
 }
 
 bool showPreferencesDialog(GtkWindow* parent, AppSettings& settings,
@@ -496,17 +601,36 @@ bool showPreferencesDialog(GtkWindow* parent, AppSettings& settings,
         if (c->cb) c->cb();
     }), ltCtx);
 
-    GtkWidget* resumeChk = gtk_check_button_new_with_label("Resume last playback position");
+    GtkWidget* logDd = makeDropdownFromVector({"Error", "Warning", "Info", "Debug"}, std::clamp(settings.logLevel, 0, 3));
+    gtk_box_append(GTK_BOX(p1), makeRow("Log Level:", logDd));
+
+    GtkWidget* resumeChk = gtk_check_button_new_with_label("Resume playback from last position");
     gtk_check_button_set_active(GTK_CHECK_BUTTON(resumeChk), settings.resumeLastPlayback);
     gtk_box_append(GTK_BOX(p1), resumeChk);
 
-    GtkWidget* subAutoChk = gtk_check_button_new_with_label("Auto-discover local matching subtitle files");
+    GtkWidget* subAutoChk = gtk_check_button_new_with_label("Auto-discover local subtitle files");
     gtk_check_button_set_active(GTK_CHECK_BUTTON(subAutoChk), settings.autoDiscoverSubtitles);
     gtk_box_append(GTK_BOX(p1), subAutoChk);
 
-    GtkWidget* singleChk = gtk_check_button_new_with_label("Single-instance window reuse");
+    GtkWidget* singleChk = gtk_check_button_new_with_label("Single-instance mode (handoff CLI files)");
     gtk_check_button_set_active(GTK_CHECK_BUTTON(singleChk), settings.singleInstance);
     gtk_box_append(GTK_BOX(p1), singleChk);
+
+    GtkWidget* trayChk = gtk_check_button_new_with_label("Show system tray icon (where supported)");
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(trayChk), settings.showTrayIcon);
+    gtk_box_append(GTK_BOX(p1), trayChk);
+
+    GtkWidget* minTrayChk = gtk_check_button_new_with_label("Minimize to system tray");
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(minTrayChk), settings.minimizeToTray);
+    gtk_box_append(GTK_BOX(p1), minTrayChk);
+
+    GtkWidget* crashChk = gtk_check_button_new_with_label("Opt-in local crash dumps");
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(crashChk), settings.optInCrashDumps);
+    gtk_box_append(GTK_BOX(p1), crashChk);
+
+    GtkWidget* updChk = gtk_check_button_new_with_label("Allow manual update checks (never automatic)");
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(updChk), settings.optInUpdateCheck);
+    gtk_box_append(GTK_BOX(p1), updChk);
 
     GtkWidget* desktopBtn = gtk_button_new_with_label(
         LinuxIntegration::isUserDesktopEntryInstalled() ? "Remove User .desktop Entry" : "Install User .desktop Entry");
@@ -547,26 +671,130 @@ bool showPreferencesDialog(GtkWindow* parent, AppSettings& settings,
     gtk_drop_down_set_selected(GTK_DROP_DOWN(browserDd), static_cast<guint>(findBrowserChoiceIndex(settings.ytdlpCookiesBrowser)));
     gtk_box_append(GTK_BOX(p2), makeRow("Default cookies browser:", browserDd));
 
+    GtkWidget* cookiesFileRow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     GtkWidget* cookiesFileEntry = gtk_entry_new();
     gtk_editable_set_text(GTK_EDITABLE(cookiesFileEntry), toUtf8(settings.ytdlpCookiesFile).c_str());
-    gtk_box_append(GTK_BOX(p2), makeRow("Cookies file (.txt):", cookiesFileEntry));
+    gtk_widget_set_hexpand(cookiesFileEntry, TRUE);
+    GtkWidget* cookieBrowseBtn = gtk_button_new_with_label("Browse...");
+    struct PrefCookieCtx { GtkWindow* win; GtkWidget* entry; };
+    auto* pcCtx = new PrefCookieCtx{scoped.win, cookiesFileEntry};
+    g_signal_connect_data(cookieBrowseBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+        auto* c = static_cast<PrefCookieCtx*>(d);
+        const std::wstring f = pickSingleFile(c->win, "Select Netscape cookies.txt File", {"*.txt"});
+        if (!f.empty()) gtk_editable_set_text(GTK_EDITABLE(c->entry), toUtf8(f).c_str());
+    }), pcCtx, [](gpointer d, GClosure*) { delete static_cast<PrefCookieCtx*>(d); }, static_cast<GConnectFlags>(0));
+    gtk_box_append(GTK_BOX(cookiesFileRow), cookiesFileEntry);
+    gtk_box_append(GTK_BOX(cookiesFileRow), cookieBrowseBtn);
+    gtk_box_append(GTK_BOX(p2), makeRow("Cookies file (.txt):", cookiesFileRow));
 
     GtkWidget* shotDirEntry = gtk_entry_new();
     gtk_editable_set_text(GTK_EDITABLE(shotDirEntry), toUtf8(settings.screenshotDir).c_str());
     gtk_box_append(GTK_BOX(p2), makeRow("Screenshots folder:", shotDirEntry));
     gtk_notebook_append_page(GTK_NOTEBOOK(nb), p2, gtk_label_new("Network & Tools"));
 
-    // Tab 3: Keyboard Shortcuts reference
+    // Tab 3: Interactive Keyboard Shortcuts Editor (Windows parity)
+    std::vector<ShortcutBinding> editedShortcuts = mergeShortcutBindings(settings.customShortcuts);
+    GtkWidget* p3 = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    gtk_widget_set_margin_top(p3, 10);
     GtkWidget* sw3 = gtk_scrolled_window_new();
-    std::ostringstream scText;
-    for (const auto& b : mergeShortcutBindings(settings.customShortcuts)) {
-        scText << toUtf8(b.commandId) << " :  " << toUtf8(b.keyText) << "\n";
-    }
-    GtkWidget* scTv = gtk_text_view_new();
-    gtk_text_view_set_editable(GTK_TEXT_VIEW(scTv), FALSE);
-    gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(scTv)), scText.str().c_str(), -1);
-    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sw3), scTv);
-    gtk_notebook_append_page(GTK_NOTEBOOK(nb), sw3, gtk_label_new("Shortcuts"));
+    gtk_widget_set_vexpand(sw3, TRUE);
+    GtkWidget* scList = gtk_list_box_new();
+    gtk_list_box_set_selection_mode(GTK_LIST_BOX(scList), GTK_SELECTION_SINGLE);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sw3), scList);
+    gtk_box_append(GTK_BOX(p3), sw3);
+
+    GtkWidget* scEditRow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    GtkWidget* scKeyEntry = gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(scKeyEntry), "e.g. Space, Ctrl+O, Shift+Left, F11, [");
+    gtk_widget_set_hexpand(scKeyEntry, TRUE);
+    GtkWidget* setKeyBtn = gtk_button_new_with_label("Set Key");
+    GtkWidget* resetKeysBtn = gtk_button_new_with_label("Reset Defaults");
+    GtkWidget* scStatusLbl = gtk_label_new("Select a command above to rebind.");
+    gtk_label_set_xalign(GTK_LABEL(scStatusLbl), 0.0f);
+    gtk_widget_add_css_class(scStatusLbl, "dim-label");
+    gtk_box_append(GTK_BOX(scEditRow), scKeyEntry);
+    gtk_box_append(GTK_BOX(scEditRow), setKeyBtn);
+    gtk_box_append(GTK_BOX(scEditRow), resetKeysBtn);
+    gtk_box_append(GTK_BOX(p3), scEditRow);
+    gtk_box_append(GTK_BOX(p3), scStatusLbl);
+
+    struct ScCtx {
+        std::vector<ShortcutBinding>* list;
+        GtkWidget* listBox;
+        GtkWidget* entry;
+        GtkWidget* status;
+    };
+    ScCtx scCtx{&editedShortcuts, scList, scKeyEntry, scStatusLbl};
+    auto rebuildScList = +[](ScCtx* c, int selectIdx) {
+        while (GtkWidget* child = gtk_widget_get_first_child(c->listBox)) {
+            gtk_list_box_remove(GTK_LIST_BOX(c->listBox), child);
+        }
+        for (const auto& b : *c->list) {
+            const std::string rowTxt = toUtf8(b.commandId) + "  ->  " + toUtf8(b.keyText);
+            GtkWidget* lbl = gtk_label_new(rowTxt.c_str());
+            gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
+            gtk_widget_set_margin_start(lbl, 6);
+            gtk_widget_set_margin_end(lbl, 6);
+            gtk_widget_set_margin_top(lbl, 4);
+            gtk_widget_set_margin_bottom(lbl, 4);
+            gtk_list_box_append(GTK_LIST_BOX(c->listBox), lbl);
+        }
+        if (selectIdx >= 0 && selectIdx < static_cast<int>(c->list->size())) {
+            if (GtkListBoxRow* r = gtk_list_box_get_row_at_index(GTK_LIST_BOX(c->listBox), selectIdx)) {
+                gtk_list_box_select_row(GTK_LIST_BOX(c->listBox), r);
+            }
+        }
+    };
+    rebuildScList(&scCtx, 0);
+    g_signal_connect(scList, "row-selected", G_CALLBACK(+[](GtkListBox*, GtkListBoxRow* row, gpointer d) {
+        auto* c = static_cast<ScCtx*>(d);
+        if (!row) return;
+        const int idx = gtk_list_box_row_get_index(row);
+        if (idx >= 0 && idx < static_cast<int>(c->list->size())) {
+            gtk_editable_set_text(GTK_EDITABLE(c->entry), toUtf8((*c->list)[static_cast<size_t>(idx)].keyText).c_str());
+        }
+    }), &scCtx);
+    g_signal_connect(setKeyBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+        auto* c = static_cast<ScCtx*>(d);
+        GtkListBoxRow* row = gtk_list_box_get_selected_row(GTK_LIST_BOX(c->listBox));
+        if (!row) return;
+        const int idx = gtk_list_box_row_get_index(row);
+        if (idx < 0 || idx >= static_cast<int>(c->list->size())) return;
+        const std::wstring candidate = trim(fromUtf8(gtk_editable_get_text(GTK_EDITABLE(c->entry))));
+        if (!isValidShortcutToken(candidate)) {
+            gtk_label_set_text(GTK_LABEL(c->status), "Invalid shortcut. Use e.g. Space, F11, Ctrl+O, Shift+Left, [, ., ,");
+            return;
+        }
+        (*c->list)[static_cast<size_t>(idx)].keyText = candidate;
+        gtk_label_set_text(GTK_LABEL(c->status), ("Updated: " + toUtf8((*c->list)[static_cast<size_t>(idx)].commandId) + " -> " + toUtf8(candidate)).c_str());
+        while (GtkWidget* ch = gtk_widget_get_first_child(c->listBox)) gtk_list_box_remove(GTK_LIST_BOX(c->listBox), ch);
+        for (const auto& b : *c->list) {
+            GtkWidget* lbl = gtk_label_new((toUtf8(b.commandId) + "  ->  " + toUtf8(b.keyText)).c_str());
+            gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
+            gtk_widget_set_margin_start(lbl, 6);
+            gtk_widget_set_margin_top(lbl, 4);
+            gtk_widget_set_margin_bottom(lbl, 4);
+            gtk_list_box_append(GTK_LIST_BOX(c->listBox), lbl);
+        }
+        if (GtkListBoxRow* nr = gtk_list_box_get_row_at_index(GTK_LIST_BOX(c->listBox), idx)) {
+            gtk_list_box_select_row(GTK_LIST_BOX(c->listBox), nr);
+        }
+    }), &scCtx);
+    g_signal_connect(resetKeysBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+        auto* c = static_cast<ScCtx*>(d);
+        *c->list = defaultPlayerShortcutBindings();
+        gtk_label_set_text(GTK_LABEL(c->status), "Shortcuts reset to defaults.");
+        while (GtkWidget* ch = gtk_widget_get_first_child(c->listBox)) gtk_list_box_remove(GTK_LIST_BOX(c->listBox), ch);
+        for (const auto& b : *c->list) {
+            GtkWidget* lbl = gtk_label_new((toUtf8(b.commandId) + "  ->  " + toUtf8(b.keyText)).c_str());
+            gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
+            gtk_widget_set_margin_start(lbl, 6);
+            gtk_widget_set_margin_top(lbl, 4);
+            gtk_widget_set_margin_bottom(lbl, 4);
+            gtk_list_box_append(GTK_LIST_BOX(c->listBox), lbl);
+        }
+    }), &scCtx);
+    gtk_notebook_append_page(GTK_NOTEBOOK(nb), p3, gtk_label_new("Shortcuts"));
 
     gtk_box_append(GTK_BOX(root), nb);
 
@@ -595,9 +823,15 @@ bool showPreferencesDialog(GtkWindow* parent, AppSettings& settings,
 
     settings.theme = static_cast<ThemeMode>(gtk_drop_down_get_selected(GTK_DROP_DOWN(themeDd)));
     settings.darkMode = gtk_switch_get_active(GTK_SWITCH(darkSw)) != FALSE;
+    settings.logLevel = static_cast<int>(gtk_drop_down_get_selected(GTK_DROP_DOWN(logDd)));
+    Logger::setLevel(settings.logLevel);
     settings.resumeLastPlayback = gtk_check_button_get_active(GTK_CHECK_BUTTON(resumeChk)) != FALSE;
     settings.autoDiscoverSubtitles = gtk_check_button_get_active(GTK_CHECK_BUTTON(subAutoChk)) != FALSE;
     settings.singleInstance = gtk_check_button_get_active(GTK_CHECK_BUTTON(singleChk)) != FALSE;
+    settings.showTrayIcon = gtk_check_button_get_active(GTK_CHECK_BUTTON(trayChk)) != FALSE;
+    settings.minimizeToTray = gtk_check_button_get_active(GTK_CHECK_BUTTON(minTrayChk)) != FALSE;
+    settings.optInCrashDumps = gtk_check_button_get_active(GTK_CHECK_BUTTON(crashChk)) != FALSE;
+    settings.optInUpdateCheck = gtk_check_button_get_active(GTK_CHECK_BUTTON(updChk)) != FALSE;
     settings.networkCacheMs = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(cacheSpin));
     settings.networkTimeoutSec = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(timeoutSpin));
     settings.proxyUrl = trim(fromUtf8(gtk_editable_get_text(GTK_EDITABLE(proxyEntry))));
@@ -607,19 +841,20 @@ bool showPreferencesDialog(GtkWindow* parent, AppSettings& settings,
         ? fromUtf8(kBrowserCookieChoices[bIdx]) : L"";
     settings.ytdlpCookiesFile = trim(fromUtf8(gtk_editable_get_text(GTK_EDITABLE(cookiesFileEntry))));
     settings.screenshotDir = trim(fromUtf8(gtk_editable_get_text(GTK_EDITABLE(shotDirEntry))));
+    settings.customShortcuts = editedShortcuts;
     return true;
 }
 
 void showAudioDialog(GtkWindow* parent, PlaybackController& engine, AppSettings& settings,
                      const std::function<void()>& onApplied) {
-    ScopedGtkWindow scoped{createThemedDialogWindow(parent, "Audio Tracks, Device & Equalizer", 580, 520)};
-    GtkWidget* root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+    ScopedGtkWindow scoped{createThemedDialogWindow(parent, "Audio Tracks, Device & Equalizer", 620, 600)};
+    GtkWidget* root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     gtk_widget_set_margin_top(root, 12);
     gtk_widget_set_margin_bottom(root, 12);
     gtk_widget_set_margin_start(root, 12);
     gtk_widget_set_margin_end(root, 12);
 
-    // Track selector
+    // Track selector + Load External Audio...
     std::vector<TrackInfo> audioTracks;
     std::vector<std::string> trackLabels;
     int activeTrackIdx = 0;
@@ -633,8 +868,20 @@ void showAudioDialog(GtkWindow* parent, PlaybackController& engine, AppSettings&
         }
     }
     if (trackLabels.empty()) trackLabels.push_back("(No audio tracks)");
+    GtkWidget* trackRow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     GtkWidget* trackDd = makeDropdownFromVector(trackLabels, activeTrackIdx);
-    gtk_box_append(GTK_BOX(root), makeRow("Audio Track:", trackDd));
+    gtk_widget_set_hexpand(trackDd, TRUE);
+    GtkWidget* extAudBtn = gtk_button_new_with_label("Load External Audio...");
+    struct ExtAudCtx { GtkWindow* win; PlaybackController* engine; };
+    auto* eaCtx = new ExtAudCtx{scoped.win, &engine};
+    g_signal_connect_data(extAudBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+        auto* c = static_cast<ExtAudCtx*>(d);
+        const std::wstring f = pickSingleFile(c->win, "Load External Audio", {"*.mp3", "*.aac", "*.m4a", "*.flac", "*.ogg", "*.opus", "*.wav", "*.ac3", "*.dts"});
+        if (!f.empty()) c->engine->addExternalAudio(f);
+    }), eaCtx, [](gpointer d, GClosure*) { delete static_cast<ExtAudCtx*>(d); }, static_cast<GConnectFlags>(0));
+    gtk_box_append(GTK_BOX(trackRow), trackDd);
+    gtk_box_append(GTK_BOX(trackRow), extAudBtn);
+    gtk_box_append(GTK_BOX(root), makeRow("Audio Track:", trackRow));
 
     // Device selector
     const auto devs = engine.audioDevices();
@@ -643,11 +890,11 @@ void showAudioDialog(GtkWindow* parent, PlaybackController& engine, AppSettings&
         devNames.push_back(toUtf8(d.name));
         devLabels.push_back(toUtf8(d.description.empty() ? d.name : d.description));
     }
-    if (devLabels.empty()) { devNames.push_back("auto"); devLabels.push_back("Auto"); }
+    if (devLabels.empty()) { devNames.push_back("auto"); devLabels.push_back("Default Audio"); }
     GtkWidget* devDd = makeDropdownFromVector(devLabels, findStringIndex(devNames, toUtf8(settings.audioDevice), 0));
-    gtk_box_append(GTK_BOX(root), makeRow("Audio Output Device:", devDd));
+    gtk_box_append(GTK_BOX(root), makeRow("Output Device:", devDd));
 
-    GtkWidget* delaySpin = gtk_spin_button_new_with_range(-10.0, 10.0, 0.05);
+    GtkWidget* delaySpin = gtk_spin_button_new_with_range(-30.0, 30.0, 0.05);
     gtk_spin_button_set_digits(GTK_SPIN_BUTTON(delaySpin), 2);
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(delaySpin), settings.audioDelaySeconds);
     gtk_box_append(GTK_BOX(root), makeRow("Audio Delay (sec):", delaySpin));
@@ -660,13 +907,26 @@ void showAudioDialog(GtkWindow* parent, PlaybackController& engine, AppSettings&
     GtkWidget* chDd = makeDropdownFromVector(chLayouts, findStringIndex(chLayouts, toUtf8(settings.audioChannelLayout), 0));
     gtk_box_append(GTK_BOX(root), makeRow("Channel Layout:", chDd));
 
+    const std::vector<std::string> ptLabels = {"Off (PCM)", "AC3 / E-AC3", "AC3 / E-AC3 / DTS / TrueHD"};
+    const std::vector<std::string> ptValues = {"", "ac3,eac3", "ac3,eac3,dts,truehd,dts-hd"};
+    GtkWidget* ptDd = makeDropdownFromVector(ptLabels, findStringIndex(ptValues, toUtf8(settings.audioPassthrough), 0));
+    gtk_box_append(GTK_BOX(root), makeRow("Passthrough:", ptDd));
+
     const std::vector<std::string> rgModes = {"no", "track", "album"};
     GtkWidget* rgDd = makeDropdownFromVector(rgModes, findStringIndex(rgModes, toUtf8(settings.replayGain), 0));
     gtk_box_append(GTK_BOX(root), makeRow("ReplayGain:", rgDd));
 
-    GtkWidget* eqEnable = gtk_check_button_new_with_label("Enable 10-Band Graphic Equalizer");
+    GtkWidget* eqTopRow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget* eqEnable = gtk_check_button_new_with_label("Enable Equalizer");
     gtk_check_button_set_active(GTK_CHECK_BUTTON(eqEnable), settings.equalizerEnabled);
-    gtk_box_append(GTK_BOX(root), eqEnable);
+    const std::vector<std::string> eqPresets = {"Flat", "Bass Boost", "Vocal", "Treble", "Cinema"};
+    GtkWidget* eqPresetDd = makeDropdownFromVector(eqPresets, 0);
+    GtkWidget* eqResetBtn = gtk_button_new_with_label("Reset EQ");
+    gtk_box_append(GTK_BOX(eqTopRow), eqEnable);
+    gtk_box_append(GTK_BOX(eqTopRow), gtk_label_new("Preset:"));
+    gtk_box_append(GTK_BOX(eqTopRow), eqPresetDd);
+    gtk_box_append(GTK_BOX(eqTopRow), eqResetBtn);
+    gtk_box_append(GTK_BOX(root), eqTopRow);
 
     const char* freqs[10] = {"31", "63", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"};
     GtkWidget* eqBox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
@@ -685,6 +945,30 @@ void showAudioDialog(GtkWindow* parent, PlaybackController& engine, AppSettings&
         gtk_box_append(GTK_BOX(eqBox), col);
     }
     gtk_box_append(GTK_BOX(root), eqBox);
+
+    struct EqCtx { GtkWidget* enable; GtkWidget* presetDd; std::array<GtkWidget*, 10> sliders; };
+    EqCtx eqCtx{eqEnable, eqPresetDd, eqSliders};
+    const auto onEqPreset = +[](GObject* obj, GParamSpec*, gpointer d) {
+        auto* c = static_cast<EqCtx*>(d);
+        static constexpr double kBands[5][10] = {
+            { 0,  0,  0, 0,  0, 0, 0, 0, 0,  0},
+            { 6,  5,  4, 2,  0, 0, 0, 0, 1,  2},
+            {-2, -1,  0, 2,  4, 5, 4, 2, 0, -1},
+            { 0,  0,  0, 0,  0, 1, 3, 5, 6,  6},
+            { 4,  3,  1, 0, -1, 0, 2, 3, 4,  3}
+        };
+        const guint idx = gtk_drop_down_get_selected(GTK_DROP_DOWN(obj));
+        if (idx >= 5) return;
+        gtk_check_button_set_active(GTK_CHECK_BUTTON(c->enable), idx != 0 ? TRUE : FALSE);
+        for (int i = 0; i < 10; ++i) gtk_range_set_value(GTK_RANGE(c->sliders[static_cast<size_t>(i)]), kBands[idx][i]);
+    };
+    g_signal_connect(eqPresetDd, "notify::selected", G_CALLBACK(onEqPreset), &eqCtx);
+    g_signal_connect(eqResetBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+        auto* c = static_cast<EqCtx*>(d);
+        gtk_drop_down_set_selected(GTK_DROP_DOWN(c->presetDd), 0);
+        gtk_check_button_set_active(GTK_CHECK_BUTTON(c->enable), FALSE);
+        for (int i = 0; i < 10; ++i) gtk_range_set_value(GTK_RANGE(c->sliders[static_cast<size_t>(i)]), 0.0);
+    }), &eqCtx);
 
     ModalLoopState st{};
     GtkWidget* bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
@@ -724,6 +1008,9 @@ void showAudioDialog(GtkWindow* parent, PlaybackController& engine, AppSettings&
     engine.setAudioBalance(settings.audioBalance);
     settings.audioChannelLayout = fromUtf8(dropdownSelectedText(GTK_DROP_DOWN(chDd)));
     engine.setAudioChannelLayout(settings.audioChannelLayout);
+    const guint ptIdx = gtk_drop_down_get_selected(GTK_DROP_DOWN(ptDd));
+    settings.audioPassthrough = (ptIdx < ptValues.size()) ? fromUtf8(ptValues[ptIdx]) : L"";
+    engine.setAudioPassthrough(settings.audioPassthrough);
     settings.replayGain = fromUtf8(dropdownSelectedText(GTK_DROP_DOWN(rgDd)));
     engine.setReplayGain(settings.replayGain);
     settings.equalizerEnabled = gtk_check_button_get_active(GTK_CHECK_BUTTON(eqEnable)) != FALSE;
@@ -736,7 +1023,7 @@ void showAudioDialog(GtkWindow* parent, PlaybackController& engine, AppSettings&
 
 void showSubtitleDialog(GtkWindow* parent, PlaybackController& engine, AppSettings& settings,
                         const std::function<void()>& onApplied) {
-    ScopedGtkWindow scoped{createThemedDialogWindow(parent, "Subtitles & Appearance", 520, 420)};
+    ScopedGtkWindow scoped{createThemedDialogWindow(parent, "Subtitles & Styling", 540, 480)};
     GtkWidget* root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
     gtk_widget_set_margin_top(root, 12);
     gtk_widget_set_margin_bottom(root, 12);
@@ -756,18 +1043,31 @@ void showSubtitleDialog(GtkWindow* parent, PlaybackController& engine, AppSettin
     GtkWidget* subDd = makeDropdownFromVector(subLabels, selectedIdx);
     gtk_box_append(GTK_BOX(root), makeRow("Subtitle Track:", subDd));
 
-    GtkWidget* delaySpin = gtk_spin_button_new_with_range(-30.0, 30.0, 0.1);
+    GtkWidget* delaySpin = gtk_spin_button_new_with_range(-60.0, 60.0, 0.1);
     gtk_spin_button_set_digits(GTK_SPIN_BUTTON(delaySpin), 2);
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(delaySpin), settings.subtitleDelaySeconds);
     gtk_box_append(GTK_BOX(root), makeRow("Subtitle Delay (sec):", delaySpin));
 
-    GtkWidget* fontSpin = gtk_spin_button_new_with_range(16, 96, 2);
+    GtkWidget* fontSpin = gtk_spin_button_new_with_range(12, 120, 2);
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(fontSpin), settings.subtitleStyle.fontSize);
-    gtk_box_append(GTK_BOX(root), makeRow("Font Size:", fontSpin));
+    gtk_box_append(GTK_BOX(root), makeRow("Font Size (pt):", fontSpin));
 
-    GtkWidget* outlineSpin = gtk_spin_button_new_with_range(0, 8, 1);
+    GtkWidget* outlineSpin = gtk_spin_button_new_with_range(0.0, 8.0, 0.5);
+    gtk_spin_button_set_digits(GTK_SPIN_BUTTON(outlineSpin), 1);
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(outlineSpin), settings.subtitleStyle.borderSize);
-    gtk_box_append(GTK_BOX(root), makeRow("Outline Thickness:", outlineSpin));
+    gtk_box_append(GTK_BOX(root), makeRow("Border Outline (px):", outlineSpin));
+
+    GtkWidget* posSpin = gtk_spin_button_new_with_range(5, 98, 2);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(posSpin), settings.subtitleStyle.positionY);
+    gtk_box_append(GTK_BOX(root), makeRow("Vertical Position (%):", posSpin));
+
+    const std::vector<std::string> fonts = {"Bahnschrift SemiBold", "Arial Black", "Cascadia Mono", "Segoe UI"};
+    GtkWidget* fontDd = makeDropdownFromVector(fonts, findStringIndex(fonts, toUtf8(settings.subtitleStyle.fontName), 0));
+    gtk_box_append(GTK_BOX(root), makeRow("Font Family:", fontDd));
+
+    const std::vector<std::string> encodings = {"auto", "utf-8", "windows-1252", "shift_jis"};
+    GtkWidget* encDd = makeDropdownFromVector(encodings, findStringIndex(encodings, toUtf8(settings.subtitleStyle.codepage), 0));
+    gtk_box_append(GTK_BOX(root), makeRow("Encoding (Codepage):", encDd));
 
     const std::vector<std::string> subColors = {"#FFFFD23F", "#FFFFFFFF", "#FFC6F91F", "#FF00E5FF"};
     GtkWidget* colorDd = makeDropdownFromVector(subColors, findStringIndex(subColors, toUtf8(settings.subtitleStyle.colorHex), 0));
@@ -779,7 +1079,7 @@ void showSubtitleDialog(GtkWindow* parent, PlaybackController& engine, AppSettin
     auto* ectx = new ExtCtx{scoped.win, &engine, onApplied};
     g_signal_connect_data(loadBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
         auto* c = static_cast<ExtCtx*>(d);
-        const std::wstring f = pickSingleFile(c->win, "Select Subtitle File", {"*.srt", "*.ass", "*.ssa", "*.vtt", "*.sub"});
+        const std::wstring f = pickSingleFile(c->win, "Select Subtitle File", {"*.srt", "*.ass", "*.ssa", "*.vtt", "*.sub", "*.idx"});
         if (!f.empty()) {
             c->engine->addExternalSubtitle(f);
             if (c->cb) c->cb();
@@ -791,9 +1091,24 @@ void showSubtitleDialog(GtkWindow* parent, PlaybackController& engine, AppSettin
     gtk_widget_set_halign(bar, GTK_ALIGN_END);
     gtk_widget_set_vexpand(bar, TRUE);
     gtk_widget_set_valign(bar, GTK_ALIGN_END);
+    GtkWidget* resetBtn = gtk_button_new_with_label("Reset Defaults");
     GtkWidget* cancelBtn = gtk_button_new_with_label("Close");
     GtkWidget* applyBtn = gtk_button_new_with_label("Apply");
     gtk_widget_add_css_class(applyBtn, "suggested-action");
+
+    struct SubResetCtx { GtkWidget* d; GtkWidget* fs; GtkWidget* ol; GtkWidget* pos; GtkWidget* fn; GtkWidget* enc; GtkWidget* col; };
+    SubResetCtx rCtx{delaySpin, fontSpin, outlineSpin, posSpin, fontDd, encDd, colorDd};
+    g_signal_connect(resetBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+        auto* c = static_cast<SubResetCtx*>(d);
+        const SubtitleStyle def{};
+        gtk_spin_button_set_value(GTK_SPIN_BUTTON(c->d), 0.0);
+        gtk_spin_button_set_value(GTK_SPIN_BUTTON(c->fs), def.fontSize);
+        gtk_spin_button_set_value(GTK_SPIN_BUTTON(c->ol), def.borderSize);
+        gtk_spin_button_set_value(GTK_SPIN_BUTTON(c->pos), def.positionY);
+        gtk_drop_down_set_selected(GTK_DROP_DOWN(c->fn), 0);
+        gtk_drop_down_set_selected(GTK_DROP_DOWN(c->enc), 0);
+        gtk_drop_down_set_selected(GTK_DROP_DOWN(c->col), 0);
+    }), &rCtx);
     g_signal_connect(cancelBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
         auto* s = static_cast<ModalLoopState*>(d);
         if (s->loop) g_main_loop_quit(s->loop);
@@ -803,6 +1118,7 @@ void showSubtitleDialog(GtkWindow* parent, PlaybackController& engine, AppSettin
         s->accepted = true;
         if (s->loop) g_main_loop_quit(s->loop);
     }), &st);
+    gtk_box_append(GTK_BOX(bar), resetBtn);
     gtk_box_append(GTK_BOX(bar), cancelBtn);
     gtk_box_append(GTK_BOX(bar), applyBtn);
     gtk_box_append(GTK_BOX(root), bar);
@@ -819,6 +1135,9 @@ void showSubtitleDialog(GtkWindow* parent, PlaybackController& engine, AppSettin
     engine.setSubtitleDelay(settings.subtitleDelaySeconds);
     settings.subtitleStyle.fontSize = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(fontSpin));
     settings.subtitleStyle.borderSize = gtk_spin_button_get_value(GTK_SPIN_BUTTON(outlineSpin));
+    settings.subtitleStyle.positionY = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(posSpin));
+    settings.subtitleStyle.fontName = fromUtf8(dropdownSelectedText(GTK_DROP_DOWN(fontDd)));
+    settings.subtitleStyle.codepage = fromUtf8(dropdownSelectedText(GTK_DROP_DOWN(encDd)));
     settings.subtitleStyle.colorHex = fromUtf8(dropdownSelectedText(GTK_DROP_DOWN(colorDd)));
     engine.setSubtitleStyle(settings.subtitleStyle);
     if (onApplied) onApplied();
@@ -826,79 +1145,174 @@ void showSubtitleDialog(GtkWindow* parent, PlaybackController& engine, AppSettin
 
 void showVideoDialog(GtkWindow* parent, PlaybackController& engine, AppSettings& settings,
                      const std::function<void()>& onApplied) {
-    ScopedGtkWindow scoped{createThemedDialogWindow(parent, "Video Adjustments & Shaders", 540, 520)};
-    GtkWidget* root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+    ScopedGtkWindow scoped{createThemedDialogWindow(parent, "Video Rendering, Color & Shaders", 640, 660)};
+    GtkWidget* root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     gtk_widget_set_margin_top(root, 12);
     gtk_widget_set_margin_bottom(root, 12);
     gtk_widget_set_margin_start(root, 12);
     gtk_widget_set_margin_end(root, 12);
 
-    const std::vector<std::string> aspects = {"-1", "16:9", "4:3", "21:9", "1:1"};
-    GtkWidget* aspectDd = makeDropdownFromVector(aspects, findStringIndex(aspects, toUtf8(settings.video.aspectOverride), 0));
-    gtk_box_append(GTK_BOX(root), makeRow("Aspect Ratio (-1=Auto):", aspectDd));
-
-    auto makeSlider = [&](const char* lbl, int curVal) {
-        GtkWidget* s = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, -100, 100, 1);
+    auto makeSlider = [&](const char* lbl, double minV, double maxV, int curVal) {
+        GtkWidget* s = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, minV, maxV, 1);
         gtk_range_set_value(GTK_RANGE(s), curVal);
         gtk_box_append(GTK_BOX(root), makeRow(lbl, s));
         return s;
     };
-    GtkWidget* brS = makeSlider("Brightness:", settings.video.brightness);
-    GtkWidget* coS = makeSlider("Contrast:", settings.video.contrast);
-    GtkWidget* saS = makeSlider("Saturation:", settings.video.saturation);
-    GtkWidget* gaS = makeSlider("Gamma:", settings.video.gamma);
-    GtkWidget* huS = makeSlider("Hue:", settings.video.hue);
+    GtkWidget* brS  = makeSlider("Brightness:", -100, 100, settings.video.brightness);
+    GtkWidget* coS  = makeSlider("Contrast:",   -100, 100, settings.video.contrast);
+    GtkWidget* saS  = makeSlider("Saturation:", -100, 100, settings.video.saturation);
+    GtkWidget* gaS  = makeSlider("Gamma:",      -100, 100, settings.video.gamma);
+    GtkWidget* huS  = makeSlider("Hue:",        -100, 100, settings.video.hue);
+    GtkWidget* shS  = makeSlider("Sharpen:",       0, 100, settings.video.sharpen);
+    GtkWidget* dnS  = makeSlider("Denoise:",       0, 100, settings.video.denoise);
 
     const std::vector<std::string> hwModes = {"auto-safe", "vaapi", "nvdec", "vdpau", "no"};
     GtkWidget* hwDd = makeDropdownFromVector(hwModes, findStringIndex(hwModes, toUtf8(settings.video.hwdecMode), 0));
-    gtk_box_append(GTK_BOX(root), makeRow("Hardware Decode:", hwDd));
+    gtk_box_append(GTK_BOX(root), makeRow("Hardware Dec:", hwDd));
 
-    const std::vector<std::string> scalers = {"spline36", "bilinear", "lanczos", "ewa_lanczos"};
-    GtkWidget* scDd = makeDropdownFromVector(scalers, findStringIndex(scalers, toUtf8(settings.video.scaleAlgorithm), 0));
-    gtk_box_append(GTK_BOX(root), makeRow("Scaler Filter:", scDd));
+    const std::vector<std::string> scalers = {"bilinear", "bicubic", "spline36", "lanczos", "ewa_lanczos"};
+    GtkWidget* scDd = makeDropdownFromVector(scalers, findStringIndex(scalers, toUtf8(settings.video.scaleAlgorithm), 2));
+    gtk_box_append(GTK_BOX(root), makeRow("Scaling Filter:", scDd));
 
-    const std::vector<std::string> tones = {"auto", "bt.2390", "reinhard", "mobius", "hable"};
+    const std::vector<std::string> aspects = {"-1", "16:9", "4:3", "21:9", "1:1"};
+    GtkWidget* aspectDd = makeDropdownFromVector(aspects, findStringIndex(aspects, toUtf8(settings.video.aspectOverride), 0));
+    gtk_box_append(GTK_BOX(root), makeRow("Aspect Ratio (-1=Auto):", aspectDd));
+
+    const std::vector<std::string> rots = {"0 deg", "90 deg", "180 deg", "270 deg"};
+    const int rotIdx = std::clamp(settings.video.rotateDegrees / 90, 0, 3);
+    GtkWidget* rotDd = makeDropdownFromVector(rots, rotIdx);
+    gtk_box_append(GTK_BOX(root), makeRow("Rotation:", rotDd));
+
+    const std::vector<std::string> tones = {"auto", "clip", "mobius", "reinhard", "hable", "bt.2390", "spline"};
     GtkWidget* tmDd = makeDropdownFromVector(tones, findStringIndex(tones, toUtf8(settings.video.toneMapping), 0));
-    gtk_box_append(GTK_BOX(root), makeRow("HDR Tone Mapping:", tmDd));
+    gtk_box_append(GTK_BOX(root), makeRow("HDR Tone Map:", tmDd));
 
-    GtkWidget* deintChk = gtk_check_button_new_with_label("Enable Deinterlacing");
+    GtkWidget* cropEntry = gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(cropEntry), "e.g. 1920:800:0:140");
+    gtk_editable_set_text(GTK_EDITABLE(cropEntry), toUtf8(settings.video.cropRect).c_str());
+    gtk_box_append(GTK_BOX(root), makeRow("Crop (W:H:X:Y):", cropEntry));
+
+    GtkWidget* chkRow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+    GtkWidget* deintChk = gtk_check_button_new_with_label("Deinterlace");
     gtk_check_button_set_active(GTK_CHECK_BUTTON(deintChk), settings.video.deinterlace);
-    gtk_box_append(GTK_BOX(root), deintChk);
+    GtkWidget* hflipChk = gtk_check_button_new_with_label("H-Flip");
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(hflipChk), settings.video.hflip);
+    GtkWidget* vflipChk = gtk_check_button_new_with_label("V-Flip");
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(vflipChk), settings.video.vflip);
+    gtk_box_append(GTK_BOX(chkRow), deintChk);
+    gtk_box_append(GTK_BOX(chkRow), hflipChk);
+    gtk_box_append(GTK_BOX(chkRow), vflipChk);
+    gtk_box_append(GTK_BOX(root), chkRow);
 
-    GtkWidget* shaderRow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-    GtkWidget* shaderBtn = gtk_button_new_with_label("Load GLSL Shader...");
-    GtkWidget* clearShaderBtn = gtk_button_new_with_label("Clear Shaders");
-    GtkWidget* shaderLbl = gtk_label_new(settings.activeShaders.empty() ? "No shaders active" : "Shader active");
-    gtk_label_set_xalign(GTK_LABEL(shaderLbl), 0.0f);
-    gtk_widget_set_hexpand(shaderLbl, TRUE);
-    struct ShaderCtx { GtkWindow* win; AppSettings* settings; PlaybackController* engine; GtkWidget* lbl; };
-    auto* sctx = new ShaderCtx{scoped.win, &settings, &engine, shaderLbl};
-    g_signal_connect_data(shaderBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+    const std::string curHw = toUtf8(engine.currentHardwareDecoder());
+    GtkWidget* hwStatus = gtk_label_new(("Active hwdec: " + (curHw.empty() ? "none/software" : curHw)).c_str());
+    gtk_label_set_xalign(GTK_LABEL(hwStatus), 0.0f);
+    gtk_widget_add_css_class(hwStatus, "dim-label");
+    gtk_box_append(GTK_BOX(root), hwStatus);
+
+    // Stacked GLSL User Shaders List
+    GtkWidget* shaderBox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    gtk_box_append(GTK_BOX(shaderBox), gtk_label_new("GLSL User Shaders (mpv hook format):"));
+    GtkWidget* shScroll = gtk_scrolled_window_new();
+    gtk_widget_set_size_request(shScroll, -1, 74);
+    GtkWidget* shList = gtk_list_box_new();
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(shScroll), shList);
+    gtk_box_append(GTK_BOX(shaderBox), shScroll);
+
+    auto rebuildShadersList = +[](GtkWidget* lb, const std::vector<std::wstring>& shaders) {
+        while (GtkWidget* ch = gtk_widget_get_first_child(lb)) gtk_list_box_remove(GTK_LIST_BOX(lb), ch);
+        for (const auto& sp : shaders) {
+            GtkWidget* l = gtk_label_new(toUtf8(sp).c_str());
+            gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
+            gtk_widget_set_margin_start(l, 6);
+            gtk_list_box_append(GTK_LIST_BOX(lb), l);
+        }
+    };
+    rebuildShadersList(shList, settings.activeShaders);
+
+    GtkWidget* shaderBtns = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    GtkWidget* addShBtn = gtk_button_new_with_label("Add Shader...");
+    GtkWidget* remShBtn = gtk_button_new_with_label("Remove Shader");
+    gtk_box_append(GTK_BOX(shaderBtns), addShBtn);
+    gtk_box_append(GTK_BOX(shaderBtns), remShBtn);
+    gtk_box_append(GTK_BOX(shaderBox), shaderBtns);
+    gtk_box_append(GTK_BOX(root), shaderBox);
+
+    struct ShaderCtx { GtkWindow* win; AppSettings* settings; PlaybackController* engine; GtkWidget* list; };
+    auto* sctx = new ShaderCtx{scoped.win, &settings, &engine, shList};
+    g_signal_connect_data(addShBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
         auto* c = static_cast<ShaderCtx*>(d);
         const std::wstring f = pickSingleFile(c->win, "Select mpv GLSL Hook Shader", {"*.glsl", "*.hook"});
         if (!f.empty()) {
-            c->settings->activeShaders = {f};
-            c->engine->setShaders(c->settings->activeShaders);
-            gtk_label_set_text(GTK_LABEL(c->lbl), toUtf8(pathToWide(pathFromWide(f).filename())).c_str());
+            c->settings->activeShaders.push_back(f);
+            const auto sr = c->engine->setShaders(c->settings->activeShaders);
+            if (!sr.succeeded()) {
+                c->settings->activeShaders.clear();
+                c->engine->setShaders({});
+            }
+            while (GtkWidget* ch = gtk_widget_get_first_child(c->list)) gtk_list_box_remove(GTK_LIST_BOX(c->list), ch);
+            for (const auto& sp : c->settings->activeShaders) {
+                GtkWidget* l = gtk_label_new(toUtf8(sp).c_str());
+                gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
+                gtk_widget_set_margin_start(l, 6);
+                gtk_list_box_append(GTK_LIST_BOX(c->list), l);
+            }
         }
     }), sctx, [](gpointer d, GClosure*) { delete static_cast<ShaderCtx*>(d); }, static_cast<GConnectFlags>(0));
-    g_signal_connect(clearShaderBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+    g_signal_connect(remShBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
         auto* c = static_cast<ShaderCtx*>(d);
-        c->settings->activeShaders.clear();
-        c->engine->setShaders({});
-        gtk_label_set_text(GTK_LABEL(c->lbl), "No shaders active");
+        if (GtkListBoxRow* row = gtk_list_box_get_selected_row(GTK_LIST_BOX(c->list))) {
+            const int idx = gtk_list_box_row_get_index(row);
+            if (idx >= 0 && idx < static_cast<int>(c->settings->activeShaders.size())) {
+                c->settings->activeShaders.erase(c->settings->activeShaders.begin() + idx);
+                c->engine->setShaders(c->settings->activeShaders);
+                while (GtkWidget* ch = gtk_widget_get_first_child(c->list)) gtk_list_box_remove(GTK_LIST_BOX(c->list), ch);
+                for (const auto& sp : c->settings->activeShaders) {
+                    GtkWidget* l = gtk_label_new(toUtf8(sp).c_str());
+                    gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
+                    gtk_widget_set_margin_start(l, 6);
+                    gtk_list_box_append(GTK_LIST_BOX(c->list), l);
+                }
+            }
+        }
     }), sctx);
-    gtk_box_append(GTK_BOX(shaderRow), shaderBtn);
-    gtk_box_append(GTK_BOX(shaderRow), clearShaderBtn);
-    gtk_box_append(GTK_BOX(shaderRow), shaderLbl);
-    gtk_box_append(GTK_BOX(root), shaderRow);
 
     ModalLoopState st{};
     GtkWidget* bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_widget_set_halign(bar, GTK_ALIGN_END);
+    GtkWidget* resetBtn = gtk_button_new_with_label("Reset Defaults");
     GtkWidget* cancelBtn = gtk_button_new_with_label("Cancel");
     GtkWidget* applyBtn = gtk_button_new_with_label("Apply");
     gtk_widget_add_css_class(applyBtn, "suggested-action");
+
+    struct ResetVidCtx {
+        GtkWidget* br; GtkWidget* co; GtkWidget* sa; GtkWidget* ga; GtkWidget* hu; GtkWidget* sh; GtkWidget* dn;
+        GtkWidget* hw; GtkWidget* sc; GtkWidget* ar; GtkWidget* rot; GtkWidget* tm; GtkWidget* crop;
+        GtkWidget* deint; GtkWidget* hf; GtkWidget* vf; GtkWidget* shList; AppSettings* settings; PlaybackController* engine;
+    };
+    ResetVidCtx rvCtx{brS, coS, saS, gaS, huS, shS, dnS, hwDd, scDd, aspectDd, rotDd, tmDd, cropEntry, deintChk, hflipChk, vflipChk, shList, &settings, &engine};
+    g_signal_connect(resetBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+        auto* c = static_cast<ResetVidCtx*>(d);
+        gtk_range_set_value(GTK_RANGE(c->br), 0);
+        gtk_range_set_value(GTK_RANGE(c->co), 0);
+        gtk_range_set_value(GTK_RANGE(c->sa), 0);
+        gtk_range_set_value(GTK_RANGE(c->ga), 0);
+        gtk_range_set_value(GTK_RANGE(c->hu), 0);
+        gtk_range_set_value(GTK_RANGE(c->sh), 0);
+        gtk_range_set_value(GTK_RANGE(c->dn), 0);
+        gtk_drop_down_set_selected(GTK_DROP_DOWN(c->hw), 0);
+        gtk_drop_down_set_selected(GTK_DROP_DOWN(c->sc), 2);
+        gtk_drop_down_set_selected(GTK_DROP_DOWN(c->ar), 0);
+        gtk_drop_down_set_selected(GTK_DROP_DOWN(c->rot), 0);
+        gtk_drop_down_set_selected(GTK_DROP_DOWN(c->tm), 0);
+        gtk_editable_set_text(GTK_EDITABLE(c->crop), "");
+        gtk_check_button_set_active(GTK_CHECK_BUTTON(c->deint), FALSE);
+        gtk_check_button_set_active(GTK_CHECK_BUTTON(c->hf), FALSE);
+        gtk_check_button_set_active(GTK_CHECK_BUTTON(c->vf), FALSE);
+        c->settings->activeShaders.clear();
+        c->engine->setShaders({});
+        while (GtkWidget* ch = gtk_widget_get_first_child(c->shList)) gtk_list_box_remove(GTK_LIST_BOX(c->shList), ch);
+    }), &rvCtx);
     g_signal_connect(cancelBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
         auto* s = static_cast<ModalLoopState*>(d);
         if (s->loop) g_main_loop_quit(s->loop);
@@ -908,6 +1322,7 @@ void showVideoDialog(GtkWindow* parent, PlaybackController& engine, AppSettings&
         s->accepted = true;
         if (s->loop) g_main_loop_quit(s->loop);
     }), &st);
+    gtk_box_append(GTK_BOX(bar), resetBtn);
     gtk_box_append(GTK_BOX(bar), cancelBtn);
     gtk_box_append(GTK_BOX(bar), applyBtn);
     gtk_box_append(GTK_BOX(root), bar);
@@ -916,16 +1331,22 @@ void showVideoDialog(GtkWindow* parent, PlaybackController& engine, AppSettings&
     runModalLoop(scoped.win, st);
     if (!st.accepted) return;
 
-    settings.video.aspectOverride = fromUtf8(dropdownSelectedText(GTK_DROP_DOWN(aspectDd)));
     settings.video.brightness = static_cast<int>(gtk_range_get_value(GTK_RANGE(brS)));
-    settings.video.contrast = static_cast<int>(gtk_range_get_value(GTK_RANGE(coS)));
+    settings.video.contrast   = static_cast<int>(gtk_range_get_value(GTK_RANGE(coS)));
     settings.video.saturation = static_cast<int>(gtk_range_get_value(GTK_RANGE(saS)));
-    settings.video.gamma = static_cast<int>(gtk_range_get_value(GTK_RANGE(gaS)));
-    settings.video.hue = static_cast<int>(gtk_range_get_value(GTK_RANGE(huS)));
-    settings.video.hwdecMode = fromUtf8(dropdownSelectedText(GTK_DROP_DOWN(hwDd)));
+    settings.video.gamma      = static_cast<int>(gtk_range_get_value(GTK_RANGE(gaS)));
+    settings.video.hue        = static_cast<int>(gtk_range_get_value(GTK_RANGE(huS)));
+    settings.video.sharpen    = static_cast<int>(gtk_range_get_value(GTK_RANGE(shS)));
+    settings.video.denoise    = static_cast<int>(gtk_range_get_value(GTK_RANGE(dnS)));
+    settings.video.hwdecMode      = fromUtf8(dropdownSelectedText(GTK_DROP_DOWN(hwDd)));
     settings.video.scaleAlgorithm = fromUtf8(dropdownSelectedText(GTK_DROP_DOWN(scDd)));
-    settings.video.toneMapping = fromUtf8(dropdownSelectedText(GTK_DROP_DOWN(tmDd)));
-    settings.video.deinterlace = gtk_check_button_get_active(GTK_CHECK_BUTTON(deintChk)) != FALSE;
+    settings.video.aspectOverride = fromUtf8(dropdownSelectedText(GTK_DROP_DOWN(aspectDd)));
+    settings.video.rotateDegrees  = static_cast<int>(gtk_drop_down_get_selected(GTK_DROP_DOWN(rotDd))) * 90;
+    settings.video.toneMapping    = fromUtf8(dropdownSelectedText(GTK_DROP_DOWN(tmDd)));
+    settings.video.cropRect       = trim(fromUtf8(gtk_editable_get_text(GTK_EDITABLE(cropEntry))));
+    settings.video.deinterlace    = gtk_check_button_get_active(GTK_CHECK_BUTTON(deintChk)) != FALSE;
+    settings.video.hflip          = gtk_check_button_get_active(GTK_CHECK_BUTTON(hflipChk)) != FALSE;
+    settings.video.vflip          = gtk_check_button_get_active(GTK_CHECK_BUTTON(vflipChk)) != FALSE;
     engine.applyVideoAdjustments(settings.video);
     if (onApplied) onApplied();
 }
@@ -1141,27 +1562,63 @@ void showBookmarksDialog(GtkWindow* parent, Database& db, const std::wstring& cu
 }
 
 void showUtilitiesDialog(GtkWindow* parent, const std::wstring& currentSource, double durationSec) {
-    ScopedGtkWindow scoped{createThemedDialogWindow(parent, "Aurora Media Utilities (FFmpeg)", 560, 340)};
+    ScopedGtkWindow scoped{createThemedDialogWindow(parent, "Media Conversion, Recording & Utilities", 620, 400)};
     GtkWidget* root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
     gtk_widget_set_margin_top(root, 14);
     gtk_widget_set_margin_bottom(root, 14);
     gtk_widget_set_margin_start(root, 14);
     gtk_widget_set_margin_end(root, 14);
 
-    GtkWidget* inEntry = gtk_entry_new();
-    gtk_editable_set_text(GTK_EDITABLE(inEntry), toUtf8(currentSource).c_str());
-    gtk_box_append(GTK_BOX(root), makeRow("Input Media:", inEntry));
-
     const std::vector<std::string> tasks = {
-        "Convert to MP4 (H.264 / AAC)",
-        "Lossless Remux to MKV",
-        "Extract Audio (FLAC)",
-        "Extract Audio (AAC .m4a)",
+        "Convert to MP4 (H.264 + AAC)",
+        "Remux to MKV (Stream Copy)",
+        "Extract Audio (FLAC Lossless)",
+        "Extract Audio (AAC)",
         "Extract Audio (MP3)",
-        "Generate 3x3 Contact Sheet (.png)"
+        "Record Network Stream (Stream Copy)",
+        "Capture Desktop Screen (x11grab)",
+        "Generate 3x3 Video Contact Sheet (PNG)"
     };
     GtkWidget* taskDd = makeDropdownFromVector(tasks, 0);
-    gtk_box_append(GTK_BOX(root), makeRow("Task:", taskDd));
+    gtk_box_append(GTK_BOX(root), makeRow("Operation:", taskDd));
+
+    GtkWidget* inRow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    GtkWidget* inEntry = gtk_entry_new();
+    gtk_editable_set_text(GTK_EDITABLE(inEntry), toUtf8(currentSource).c_str());
+    gtk_widget_set_hexpand(inEntry, TRUE);
+    GtkWidget* inBrowse = gtk_button_new_with_label("Browse...");
+    struct PathBrowseCtx { GtkWindow* win; GtkWidget* entry; bool save; };
+    auto* ibCtx = new PathBrowseCtx{scoped.win, inEntry, false};
+    g_signal_connect_data(inBrowse, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+        auto* c = static_cast<PathBrowseCtx*>(d);
+        const std::wstring f = pickSingleFile(c->win, "Select Input Media", {"*.*"});
+        if (!f.empty()) gtk_editable_set_text(GTK_EDITABLE(c->entry), toUtf8(f).c_str());
+    }), ibCtx, [](gpointer d, GClosure*) { delete static_cast<PathBrowseCtx*>(d); }, static_cast<GConnectFlags>(0));
+    gtk_box_append(GTK_BOX(inRow), inEntry);
+    gtk_box_append(GTK_BOX(inRow), inBrowse);
+    gtk_box_append(GTK_BOX(root), makeRow("Input Source:", inRow));
+
+    GtkWidget* outRow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    GtkWidget* outEntry = gtk_entry_new();
+    gtk_widget_set_hexpand(outEntry, TRUE);
+    if (!currentSource.empty() && currentSource.find(L"://") == std::wstring::npos) {
+        const auto stem = pathFromWide(currentSource).parent_path() / (pathFromWide(currentSource).stem().wstring() + L"-converted.mp4");
+        gtk_editable_set_text(GTK_EDITABLE(outEntry), toUtf8(pathToWide(stem)).c_str());
+    }
+    GtkWidget* outBrowse = gtk_button_new_with_label("Save As...");
+    auto* obCtx = new PathBrowseCtx{scoped.win, outEntry, true};
+    g_signal_connect_data(outBrowse, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+        auto* c = static_cast<PathBrowseCtx*>(d);
+        const std::wstring f = pickSaveFile(c->win, "Save Output File", "output.mp4");
+        if (!f.empty()) gtk_editable_set_text(GTK_EDITABLE(c->entry), toUtf8(f).c_str());
+    }), obCtx, [](gpointer d, GClosure*) { delete static_cast<PathBrowseCtx*>(d); }, static_cast<GConnectFlags>(0));
+    gtk_box_append(GTK_BOX(outRow), outEntry);
+    gtk_box_append(GTK_BOX(outRow), outBrowse);
+    gtk_box_append(GTK_BOX(root), makeRow("Output File:", outRow));
+
+    GtkWidget* overwriteChk = gtk_check_button_new_with_label("Allow overwriting existing output file");
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(overwriteChk), TRUE);
+    gtk_box_append(GTK_BOX(root), overwriteChk);
 
     GtkWidget* progress = gtk_progress_bar_new();
     gtk_progress_bar_set_show_text(GTK_PROGRESS_BAR(progress), TRUE);
@@ -1175,56 +1632,91 @@ void showUtilitiesDialog(GtkWindow* parent, const std::wstring& currentSource, d
 
     MediaTaskRunner runner;
     ModalLoopState st{};
-    struct UtilCtx { GtkWindow* win; GtkWidget* in; GtkWidget* dd; GtkWidget* prog; GtkWidget* lbl; MediaTaskRunner* runner; double dur; };
-    UtilCtx uctx{scoped.win, inEntry, taskDd, progress, statusLbl, &runner, durationSec};
-
-    GtkWidget* bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    gtk_widget_set_halign(bar, GTK_ALIGN_END);
-    GtkWidget* runBtn = gtk_button_new_with_label("Start Task");
-    gtk_widget_add_css_class(runBtn, "suggested-action");
+    GtkWidget* runBtn = gtk_button_new_with_label("Start");
+    GtkWidget* stopBtn = gtk_button_new_with_label("Stop / Cancel");
+    gtk_widget_set_sensitive(stopBtn, FALSE);
     GtkWidget* closeBtn = gtk_button_new_with_label("Close");
-    const auto onRunClicked = +[](GtkButton*, gpointer d) {
+    gtk_widget_add_css_class(runBtn, "suggested-action");
+
+    struct UtilCtx {
+        GtkWindow* win; GtkWidget* in; GtkWidget* out; GtkWidget* dd; GtkWidget* ow;
+        GtkWidget* prog; GtkWidget* lbl; GtkWidget* runB; GtkWidget* stopB; MediaTaskRunner* runner; double dur;
+    };
+    UtilCtx uctx{scoped.win, inEntry, outEntry, taskDd, overwriteChk, progress, statusLbl, runBtn, stopBtn, &runner, durationSec};
+
+    const auto onRunUtil = +[](GtkButton*, gpointer d) {
         auto* c = static_cast<UtilCtx*>(d);
         if (c->runner->isRunning()) return;
         const guint idx = gtk_drop_down_get_selected(GTK_DROP_DOWN(c->dd));
-        const char* defaultNames[6] = {"output.mp4", "output.mkv", "audio.flac", "audio.m4a", "audio.mp3", "contact_sheet.png"};
-        const std::wstring out = pickSaveFile(c->win, "Save Output File", defaultNames[std::min<guint>(idx, 5)]);
-        if (out.empty()) return;
+        const char* defaultNames[8] = {"output.mp4", "output.mkv", "audio.flac", "audio.m4a", "audio.mp3", "stream-record.mkv", "screen-capture.mp4", "contact-sheet.png"};
+        std::wstring out = trim(fromUtf8(gtk_editable_get_text(GTK_EDITABLE(c->out))));
+        if (out.empty()) {
+            out = pickSaveFile(c->win, "Save Output File", defaultNames[std::min<guint>(idx, 7)]);
+            if (out.empty()) return;
+            gtk_editable_set_text(GTK_EDITABLE(c->out), toUtf8(out).c_str());
+        }
         const std::wstring src = trim(fromUtf8(gtk_editable_get_text(GTK_EDITABLE(c->in))));
-        if (idx == 5) {
-            const VoidResult vr = MediaTaskRunner::generateContactSheet(src, out, 3, 3, 320, true);
-            gtk_label_set_text(GTK_LABEL(c->lbl), vr.succeeded() ? "Contact sheet created." : toUtf8(vr.error.userMessage).c_str());
-            if (vr.succeeded()) gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(c->prog), 1.0);
+        const bool ow = gtk_check_button_get_active(GTK_CHECK_BUTTON(c->ow)) != FALSE;
+        gtk_widget_set_sensitive(c->runB, FALSE);
+        gtk_widget_set_sensitive(c->stopB, TRUE);
+        gtk_label_set_text(GTK_LABEL(c->lbl), "Starting FFmpeg task...");
+
+        if (idx == 7) {
+            std::thread([c, src, out, ow]() {
+                const VoidResult vr = MediaTaskRunner::generateContactSheet(src, out, 3, 3, 320, ow);
+                struct SheetDone { UtilCtx* c; VoidResult vr; };
+                g_idle_add(+[](gpointer ud) -> gboolean {
+                    auto* u = static_cast<SheetDone*>(ud);
+                    gtk_widget_set_sensitive(u->c->runB, TRUE);
+                    gtk_widget_set_sensitive(u->c->stopB, FALSE);
+                    gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(u->c->prog), u->vr.succeeded() ? 1.0 : 0.0);
+                    gtk_label_set_text(GTK_LABEL(u->c->lbl),
+                        u->vr.succeeded() ? "Completed successfully!" : toUtf8(u->vr.error.userMessage).c_str());
+                    delete u;
+                    return G_SOURCE_REMOVE;
+                }, new SheetDone{c, vr});
+            }).detach();
             return;
         }
         MediaTaskRequest req;
         req.kind = static_cast<MediaTaskKind>(idx);
         req.inputSource = src;
         req.outputPath = out;
-        req.allowOverwrite = true;
+        req.allowOverwrite = ow;
         req.expectedDurationSec = c->dur;
-        gtk_label_set_text(GTK_LABEL(c->lbl), "Running ffmpeg...");
         c->runner->start(req, [c](const MediaTaskProgress& p) {
             struct Update { UtilCtx* c; MediaTaskProgress p; };
-            auto onIdle = +[](gpointer ud) -> gboolean {
+            g_idle_add(+[](gpointer ud) -> gboolean {
                 auto* u = static_cast<Update*>(ud);
                 gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(u->c->prog), std::clamp(u->p.progressPercent / 100.0, 0.0, 1.0));
                 if (u->p.finished) {
+                    gtk_widget_set_sensitive(u->c->runB, TRUE);
+                    gtk_widget_set_sensitive(u->c->stopB, FALSE);
                     gtk_label_set_text(GTK_LABEL(u->c->lbl),
-                        u->p.error.ok() ? "Completed!" : toUtf8(u->p.error.userMessage).c_str());
+                        u->p.cancelled ? "Cancelled." : (u->p.error.ok() ? "Completed successfully!" : toUtf8(u->p.error.userMessage).c_str()));
+                } else {
+                    char msg[64]{};
+                    std::snprintf(msg, sizeof(msg), "Processing: %s (%.0f%%)", fmtSec(u->p.secondsProcessed).c_str(), u->p.progressPercent);
+                    gtk_label_set_text(GTK_LABEL(u->c->lbl), msg);
                 }
                 delete u;
                 return G_SOURCE_REMOVE;
-            };
-            g_idle_add(onIdle, new Update{c, p});
+            }, new Update{c, p});
         });
     };
-    g_signal_connect(runBtn, "clicked", G_CALLBACK(onRunClicked), &uctx);
+    g_signal_connect(runBtn, "clicked", G_CALLBACK(onRunUtil), &uctx);
+    g_signal_connect(stopBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+        static_cast<UtilCtx*>(d)->runner->cancel();
+    }), &uctx);
     g_signal_connect(closeBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
         auto* s = static_cast<ModalLoopState*>(d);
         if (s->loop) g_main_loop_quit(s->loop);
     }), &st);
+
+    GtkWidget* bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_widget_set_halign(bar, GTK_ALIGN_END);
     gtk_box_append(GTK_BOX(bar), runBtn);
+    gtk_box_append(GTK_BOX(bar), stopBtn);
     gtk_box_append(GTK_BOX(bar), closeBtn);
     gtk_box_append(GTK_BOX(root), bar);
 
@@ -1235,7 +1727,7 @@ void showUtilitiesDialog(GtkWindow* parent, const std::wstring& currentSource, d
 
 void showProfilesPluginsDialog(GtkWindow* parent, AppSettings& settings, PlaybackController& engine,
                                const std::function<void()>& onApplied) {
-    ScopedGtkWindow scoped{createThemedDialogWindow(parent, "Playback Profiles & Local Plugins", 540, 420)};
+    ScopedGtkWindow scoped{createThemedDialogWindow(parent, "Playback Profiles, Config & Plugins", 620, 520)};
     GtkWidget* root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
     gtk_widget_set_margin_top(root, 12);
     gtk_widget_set_margin_bottom(root, 12);
@@ -1243,61 +1735,214 @@ void showProfilesPluginsDialog(GtkWindow* parent, AppSettings& settings, Playbac
     gtk_widget_set_margin_end(root, 12);
 
     ProfileManager pm;
-    const auto profiles = pm.listProfiles();
-    std::vector<std::string> pNames;
-    for (const auto& p : profiles) pNames.push_back(toUtf8(p.name));
-    GtkWidget* profDd = makeDropdownFromVector(pNames, findStringIndex(pNames, toUtf8(settings.activeProfile), 0));
-    gtk_box_append(GTK_BOX(root), makeRow("Active Profile:", profDd));
+    std::vector<PlaybackProfile> profiles = pm.listProfiles();
+    GtkWidget* profScroll = gtk_scrolled_window_new();
+    gtk_widget_set_size_request(profScroll, -1, 130);
+    GtkWidget* profList = gtk_list_box_new();
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(profScroll), profList);
+    gtk_box_append(GTK_BOX(root), gtk_label_new("Playback Profiles:"));
+    gtk_box_append(GTK_BOX(root), profScroll);
+
+    auto rebuildProfiles = +[](GtkWidget* lb, const std::vector<PlaybackProfile>& profs, const std::wstring& active) {
+        while (GtkWidget* ch = gtk_widget_get_first_child(lb)) gtk_list_box_remove(GTK_LIST_BOX(lb), ch);
+        for (const auto& p : profs) {
+            std::string txt = toUtf8(p.name);
+            if (p.name == active) txt += " [Active]";
+            if (!p.description.empty()) txt += " — " + toUtf8(p.description);
+            GtkWidget* l = gtk_label_new(txt.c_str());
+            gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
+            gtk_widget_set_margin_start(l, 6);
+            gtk_widget_set_margin_top(l, 4);
+            gtk_widget_set_margin_bottom(l, 4);
+            gtk_list_box_append(GTK_LIST_BOX(lb), l);
+        }
+    };
+    rebuildProfiles(profList, profiles, settings.activeProfile);
+
+    GtkWidget* profCtrlRow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    GtkWidget* applyProfBtn = gtk_button_new_with_label("Apply Profile");
+    GtkWidget* customNameEntry = gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(customNameEntry), "Custom profile name...");
+    gtk_widget_set_hexpand(customNameEntry, TRUE);
+    GtkWidget* saveCustomBtn = gtk_button_new_with_label("Save Custom");
+    GtkWidget* exportBtn = gtk_button_new_with_label("Export Config...");
+    GtkWidget* importBtn = gtk_button_new_with_label("Import Config...");
+    gtk_box_append(GTK_BOX(profCtrlRow), applyProfBtn);
+    gtk_box_append(GTK_BOX(profCtrlRow), customNameEntry);
+    gtk_box_append(GTK_BOX(profCtrlRow), saveCustomBtn);
+    gtk_box_append(GTK_BOX(profCtrlRow), exportBtn);
+    gtk_box_append(GTK_BOX(profCtrlRow), importBtn);
+    gtk_box_append(GTK_BOX(root), profCtrlRow);
 
     PluginManager plugMgr;
-    const auto plugins = plugMgr.discoverPlugins();
-    GtkWidget* sw = gtk_scrolled_window_new();
-    gtk_widget_set_vexpand(sw, TRUE);
-    std::ostringstream ss;
-    if (plugins.empty()) {
-        ss << "No local plugins discovered in ~/.config/AuroraPlayer/plugins.\n";
-    } else {
-        for (const auto& pl : plugins) {
-            ss << toUtf8(pl.name) << " (" << toUtf8(pl.version) << ") - "
-               << (pl.enabled ? "Enabled" : "Disabled") << "\n";
+    std::vector<PluginManifest> plugins = plugMgr.discoverPlugins();
+    GtkWidget* plugScroll = gtk_scrolled_window_new();
+    gtk_widget_set_vexpand(plugScroll, TRUE);
+    GtkWidget* plugList = gtk_list_box_new();
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(plugScroll), plugList);
+    gtk_box_append(GTK_BOX(root), gtk_label_new("Plugins (~/.config/AuroraPlayer/plugins, disabled by default):"));
+    gtk_box_append(GTK_BOX(root), plugScroll);
+
+    auto rebuildPlugins = +[](GtkWidget* lb, const std::vector<PluginManifest>& pls) {
+        while (GtkWidget* ch = gtk_widget_get_first_child(lb)) gtk_list_box_remove(GTK_LIST_BOX(lb), ch);
+        if (pls.empty()) {
+            GtkWidget* l = gtk_label_new("No local plugins discovered.");
+            gtk_widget_add_css_class(l, "dim-label");
+            gtk_list_box_append(GTK_LIST_BOX(lb), l);
+            return;
         }
-    }
-    GtkWidget* tv = gtk_text_view_new();
-    gtk_text_view_set_editable(GTK_TEXT_VIEW(tv), FALSE);
-    gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(tv)), ss.str().c_str(), -1);
-    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sw), tv);
-    gtk_box_append(GTK_BOX(root), sw);
+        for (const auto& pl : pls) {
+            std::string txt = pl.enabled ? "[Enabled] " : (pl.trusted ? "[Disabled] " : "[Untrusted] ");
+            txt += toUtf8(pl.name) + " v" + toUtf8(pl.version) + " (API " + toUtf8(pl.apiVersion) + ")";
+            GtkWidget* l = gtk_label_new(txt.c_str());
+            gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
+            gtk_widget_set_margin_start(l, 6);
+            gtk_widget_set_margin_top(l, 4);
+            gtk_widget_set_margin_bottom(l, 4);
+            gtk_list_box_append(GTK_LIST_BOX(lb), l);
+        }
+    };
+    rebuildPlugins(plugList, plugins);
+
+    GtkWidget* togglePlugBtn = gtk_button_new_with_label("Enable / Disable Plugin");
+    gtk_widget_set_halign(togglePlugBtn, GTK_ALIGN_START);
+    gtk_box_append(GTK_BOX(root), togglePlugBtn);
+
+    struct ProfPlugCtx {
+        GtkWindow* win; ProfileManager* pm; PluginManager* plugMgr;
+        std::vector<PlaybackProfile>* profs; std::vector<PluginManifest>* pls;
+        AppSettings* settings; PlaybackController* engine; std::function<void()> onApplied;
+        GtkWidget* profList; GtkWidget* customEntry; GtkWidget* plugList;
+    };
+    ProfPlugCtx ppCtx{scoped.win, &pm, &plugMgr, &profiles, &plugins, &settings, &engine, onApplied, profList, customNameEntry, plugList};
+
+    g_signal_connect(applyProfBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+        auto* c = static_cast<ProfPlugCtx*>(d);
+        if (GtkListBoxRow* row = gtk_list_box_get_selected_row(GTK_LIST_BOX(c->profList))) {
+            const int idx = gtk_list_box_row_get_index(row);
+            if (idx >= 0 && idx < static_cast<int>(c->profs->size())) {
+                c->pm->applyProfileToSettings((*c->profs)[static_cast<size_t>(idx)], *c->settings);
+                c->engine->applyVideoAdjustments(c->settings->video);
+                c->engine->setEqualizer(c->settings->equalizerBands, c->settings->equalizerEnabled);
+                if (c->onApplied) c->onApplied();
+                while (GtkWidget* ch = gtk_widget_get_first_child(c->profList)) gtk_list_box_remove(GTK_LIST_BOX(c->profList), ch);
+                for (const auto& p : *c->profs) {
+                    std::string txt = toUtf8(p.name) + (p.name == c->settings->activeProfile ? " [Active]" : "")
+                                    + (p.description.empty() ? "" : (" — " + toUtf8(p.description)));
+                    GtkWidget* l = gtk_label_new(txt.c_str());
+                    gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
+                    gtk_widget_set_margin_start(l, 6);
+                    gtk_list_box_append(GTK_LIST_BOX(c->profList), l);
+                }
+            }
+        }
+    }), &ppCtx);
+
+    g_signal_connect(saveCustomBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+        auto* c = static_cast<ProfPlugCtx*>(d);
+        const std::wstring name = trim(fromUtf8(gtk_editable_get_text(GTK_EDITABLE(c->customEntry))));
+        if (name.empty()) return;
+        PlaybackProfile cp;
+        cp.name = name;
+        cp.description = L"User custom profile";
+        cp.video = c->settings->video;
+        cp.equalizerEnabled = c->settings->equalizerEnabled;
+        cp.equalizerBands = c->settings->equalizerBands;
+        cp.networkCacheMs = c->settings->networkCacheMs;
+        if (c->pm->saveCustomProfile(cp).succeeded()) {
+            c->settings->activeProfile = name;
+            *c->profs = c->pm->listProfiles();
+            while (GtkWidget* ch = gtk_widget_get_first_child(c->profList)) gtk_list_box_remove(GTK_LIST_BOX(c->profList), ch);
+            for (const auto& p : *c->profs) {
+                std::string txt = toUtf8(p.name) + (p.name == c->settings->activeProfile ? " [Active]" : "")
+                                + (p.description.empty() ? "" : (" — " + toUtf8(p.description)));
+                GtkWidget* l = gtk_label_new(txt.c_str());
+                gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
+                gtk_widget_set_margin_start(l, 6);
+                gtk_list_box_append(GTK_LIST_BOX(c->profList), l);
+            }
+            if (c->onApplied) c->onApplied();
+        }
+    }), &ppCtx);
+
+    g_signal_connect(exportBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+        auto* c = static_cast<ProfPlugCtx*>(d);
+        const std::wstring out = pickSaveFile(c->win, "Export Aurora Config INI", "aurora-config.ini");
+        if (!out.empty()) SettingsStore().exportToFile(*c->settings, pathFromWide(out));
+    }), &ppCtx);
+
+    g_signal_connect(importBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+        auto* c = static_cast<ProfPlugCtx*>(d);
+        const std::wstring in = pickSingleFile(c->win, "Import Aurora Config INI", {"*.ini"});
+        if (!in.empty() && SettingsStore().importFromFile(pathFromWide(in), *c->settings).succeeded()) {
+            c->engine->applyVideoAdjustments(c->settings->video);
+            c->engine->setEqualizer(c->settings->equalizerBands, c->settings->equalizerEnabled);
+            if (c->onApplied) c->onApplied();
+        }
+    }), &ppCtx);
+
+    const auto onTogglePlug = +[](GtkButton*, gpointer d) {
+        auto* c = static_cast<ProfPlugCtx*>(d);
+        if (GtkListBoxRow* row = gtk_list_box_get_selected_row(GTK_LIST_BOX(c->plugList))) {
+            const int idx = gtk_list_box_row_get_index(row);
+            if (idx >= 0 && idx < static_cast<int>(c->pls->size())) {
+                const auto& pl = (*c->pls)[static_cast<size_t>(idx)];
+                const bool targetEnable = !pl.enabled;
+                if (targetEnable) {
+                    GtkWidget* warn = gtk_message_dialog_new(
+                        c->win,
+                        static_cast<GtkDialogFlags>(GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT),
+                        GTK_MESSAGE_WARNING, GTK_BUTTONS_YES_NO,
+                        "Plugin Security Warning\n\nEnable plugin '%s'?\nPermissions: %s",
+                        toUtf8(pl.name).c_str(), pl.permissions.empty() ? "unspecified" : toUtf8(pl.permissions).c_str());
+                    gtk_window_set_title(GTK_WINDOW(warn), "Trust & Enable Plugin");
+                    gtk_widget_add_css_class(warn, "aurora-dialog");
+                    ModalLoopState wst{};
+                    struct WarnCtx { ModalLoopState* wst; bool yes = false; };
+                    WarnCtx wc{&wst, false};
+                    g_signal_connect(warn, "response", G_CALLBACK(+[](GtkDialog* dlg, int resp, gpointer wd) {
+                        auto* w = static_cast<WarnCtx*>(wd);
+                        w->yes = (resp == GTK_RESPONSE_YES);
+                        if (w->wst->loop && g_main_loop_is_running(w->wst->loop)) g_main_loop_quit(w->wst->loop);
+                        gtk_window_destroy(GTK_WINDOW(dlg));
+                    }), &wc);
+                    wst.loop = g_main_loop_new(nullptr, FALSE);
+                    gtk_window_present(GTK_WINDOW(warn));
+                    g_main_loop_run(wst.loop);
+                    g_main_loop_unref(wst.loop);
+                    if (!wc.yes) return;
+                    c->plugMgr->setPluginEnabled(pl.id, true, true);
+                } else {
+                    c->plugMgr->setPluginEnabled(pl.id, false, pl.trusted);
+                }
+                *c->pls = c->plugMgr->discoverPlugins();
+                while (GtkWidget* ch = gtk_widget_get_first_child(c->plugList)) gtk_list_box_remove(GTK_LIST_BOX(c->plugList), ch);
+                for (const auto& p2 : *c->pls) {
+                    std::string txt = p2.enabled ? "[Enabled] " : (p2.trusted ? "[Disabled] " : "[Untrusted] ");
+                    txt += toUtf8(p2.name) + " v" + toUtf8(p2.version) + " (API " + toUtf8(p2.apiVersion) + ")";
+                    GtkWidget* l = gtk_label_new(txt.c_str());
+                    gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
+                    gtk_widget_set_margin_start(l, 6);
+                    gtk_list_box_append(GTK_LIST_BOX(c->plugList), l);
+                }
+            }
+        }
+    };
+    g_signal_connect(togglePlugBtn, "clicked", G_CALLBACK(onTogglePlug), &ppCtx);
 
     ModalLoopState st{};
     GtkWidget* bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_widget_set_halign(bar, GTK_ALIGN_END);
     GtkWidget* closeBtn = gtk_button_new_with_label("Close");
-    GtkWidget* applyBtn = gtk_button_new_with_label("Apply Profile");
-    gtk_widget_add_css_class(applyBtn, "suggested-action");
     g_signal_connect(closeBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
         auto* s = static_cast<ModalLoopState*>(d);
         if (s->loop) g_main_loop_quit(s->loop);
     }), &st);
-    g_signal_connect(applyBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
-        auto* s = static_cast<ModalLoopState*>(d);
-        s->accepted = true;
-        if (s->loop) g_main_loop_quit(s->loop);
-    }), &st);
     gtk_box_append(GTK_BOX(bar), closeBtn);
-    gtk_box_append(GTK_BOX(bar), applyBtn);
     gtk_box_append(GTK_BOX(root), bar);
 
     gtk_window_set_child(scoped.win, root);
     runModalLoop(scoped.win, st);
-    if (st.accepted) {
-        const guint idx = gtk_drop_down_get_selected(GTK_DROP_DOWN(profDd));
-        if (idx < profiles.size()) {
-            pm.applyProfileToSettings(profiles[idx], settings);
-            engine.applyVideoAdjustments(settings.video);
-            engine.setEqualizer(settings.equalizerBands, settings.equalizerEnabled);
-            if (onApplied) onApplied();
-        }
-    }
 }
 
 void showPropertyInspectorDialog(GtkWindow* parent, PlaybackController& engine) {
@@ -1555,6 +2200,35 @@ int showCommandPaletteDialog(GtkWindow* parent, const AppSettings& settings) {
     gtk_window_set_child(scoped.win, root);
     runModalLoop(scoped.win, st);
     return st.accepted ? st.resultCode : 0;
+}
+
+bool isValidShortcutToken(const std::wstring& keyText) {
+    std::wstring rem = trim(keyText);
+    if (rem.empty()) return false;
+    auto stripMod = [&](const std::wstring& pref) {
+        if (toLower(rem).rfind(pref, 0) == 0) {
+            rem = trim(rem.substr(pref.size()));
+            return true;
+        }
+        return false;
+    };
+    for (int i = 0; i < 3; ++i) {
+        if (!stripMod(L"ctrl+") && !stripMod(L"shift+") && !stripMod(L"alt+")) break;
+    }
+    const std::wstring low = toLower(rem);
+    if (low == L"space" || low == L"left" || low == L"right" || low == L"up" || low == L"down" ||
+        low == L"esc" || low == L"escape" || low == L"pgup" || low == L"pageup" ||
+        low == L"pgdn" || low == L"pagedown" || low == L"enter" || low == L"return" ||
+        low == L"[" || low == L"]" || low == L"." || low == L",") {
+        return true;
+    }
+    if (low.size() >= 2 && low[0] == L'f') {
+        try {
+            const int fn = std::stoi(low.substr(1));
+            return fn >= 1 && fn <= 12;
+        } catch (...) { return false; }
+    }
+    return low.size() == 1 && ((low[0] >= L'a' && low[0] <= L'z') || (low[0] >= L'0' && low[0] <= L'9'));
 }
 
 }  // namespace aurora::linux_ui

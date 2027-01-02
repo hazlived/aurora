@@ -46,6 +46,7 @@ struct BackdropCache {
     int height = 0;
     ThemeMode mode = ThemeMode::NeoBrutal;
     bool darkMode = false;
+    std::uint64_t ambientEpoch = 0;
 
     ~BackdropCache() {
         if (surface) cairo_surface_destroy(surface);
@@ -53,6 +54,152 @@ struct BackdropCache {
 };
 
 BackdropCache g_backdropCache;
+cairo_surface_t* g_ambientAuraSurf = nullptr;
+std::uint64_t g_ambientEpoch = 0;
+
+struct RgbaF {
+    double r = 0.0, g = 0.0, b = 0.0, a = 0.0;
+};
+
+struct GlassMaterialSpec {
+    double radius = 16.0;
+    double shadowDepth = 10.0;
+    RgbaF fill{};
+    RgbaF fillHover{};
+    RgbaF fillPressed{};
+    RgbaF fillSelected{};
+    RgbaF outerRim{};
+    RgbaF topHighlight{};
+    RgbaF bottomEdge{};
+    RgbaF internalSheen{};
+    RgbaF shadowColor{};
+};
+
+GlassMaterialSpec getGlassMaterialSpec(GlassTier tier, bool darkMode) {
+    GlassMaterialSpec m;
+    if (darkMode) {
+        switch (tier) {
+        case GlassTier::Primary:
+            m.radius = 16.0;
+            m.shadowDepth = 10.0;
+            m.fill         = {0.11, 0.13, 0.17, 0.44};
+            m.fillHover    = {0.16, 0.19, 0.25, 0.52};
+            m.fillPressed  = {0.22, 0.26, 0.34, 0.58};
+            m.fillSelected = {0.35, 0.52, 0.78, 0.40};
+            m.outerRim     = {1.00, 1.00, 1.00, 0.14};
+            m.topHighlight = {1.00, 1.00, 1.00, 0.28};
+            m.bottomEdge   = {0.00, 0.00, 0.00, 0.46};
+            m.internalSheen = {1.00, 1.00, 1.00, 0.08};
+            m.shadowColor  = {0.00, 0.00, 0.00, 0.42};
+            break;
+        case GlassTier::Secondary:
+            m.radius = 16.0;
+            m.shadowDepth = 12.0;
+            m.fill         = {0.08, 0.09, 0.13, 0.68};
+            m.fillHover    = {0.12, 0.14, 0.19, 0.72};
+            m.fillPressed  = {0.15, 0.18, 0.24, 0.76};
+            m.fillSelected = {0.28, 0.42, 0.66, 0.55};
+            m.outerRim     = {1.00, 1.00, 1.00, 0.11};
+            m.topHighlight = {1.00, 1.00, 1.00, 0.22};
+            m.bottomEdge   = {0.00, 0.00, 0.00, 0.52};
+            m.internalSheen = {1.00, 1.00, 1.00, 0.05};
+            m.shadowColor  = {0.00, 0.00, 0.00, 0.48};
+            break;
+        case GlassTier::Interactive:
+            m.radius = 8.0;
+            m.shadowDepth = 4.0;
+            m.fill         = {1.00, 1.00, 1.00, 0.04};
+            m.fillHover    = {1.00, 1.00, 1.00, 0.14};
+            m.fillPressed  = {1.00, 1.00, 1.00, 0.24};
+            m.fillSelected = {1.00, 1.00, 1.00, 0.20};
+            m.outerRim     = {1.00, 1.00, 1.00, 0.16};
+            m.topHighlight = {1.00, 1.00, 1.00, 0.28};
+            m.bottomEdge   = {0.00, 0.00, 0.00, 0.30};
+            m.internalSheen = {1.00, 1.00, 1.00, 0.10};
+            m.shadowColor  = {0.00, 0.00, 0.00, 0.26};
+            break;
+        case GlassTier::SubtleTrack:
+            m.radius = 8.0;
+            m.shadowDepth = 0.0;
+            m.fill         = {1.00, 1.00, 1.00, 0.08};
+            m.fillHover    = {1.00, 1.00, 1.00, 0.12};
+            m.fillPressed  = {1.00, 1.00, 1.00, 0.16};
+            m.fillSelected = {1.00, 1.00, 1.00, 0.16};
+            m.outerRim     = {1.00, 1.00, 1.00, 0.09};
+            m.topHighlight = {1.00, 1.00, 1.00, 0.14};
+            m.bottomEdge   = {0.00, 0.00, 0.00, 0.22};
+            m.internalSheen = {1.00, 1.00, 1.00, 0.02};
+            m.shadowColor  = {0.00, 0.00, 0.00, 0.00};
+            break;
+        }
+    } else {
+        switch (tier) {
+        case GlassTier::Primary:
+            m.radius = 16.0;
+            m.shadowDepth = 10.0;
+            m.fill         = {0.97, 0.98, 1.00, 0.48};
+            m.fillHover    = {1.00, 1.00, 1.00, 0.58};
+            m.fillPressed  = {0.90, 0.93, 0.97, 0.68};
+            m.fillSelected = {0.22, 0.44, 0.85, 0.22};
+            m.outerRim     = {1.00, 1.00, 1.00, 0.58};
+            m.topHighlight = {1.00, 1.00, 1.00, 0.88};
+            m.bottomEdge   = {0.42, 0.48, 0.58, 0.26};
+            m.internalSheen = {1.00, 1.00, 1.00, 0.26};
+            m.shadowColor  = {0.10, 0.14, 0.22, 0.14};
+            break;
+        case GlassTier::Secondary:
+            m.radius = 16.0;
+            m.shadowDepth = 12.0;
+            m.fill         = {0.95, 0.97, 0.99, 0.72};
+            m.fillHover    = {0.98, 0.99, 1.00, 0.78};
+            m.fillPressed  = {0.91, 0.94, 0.98, 0.82};
+            m.fillSelected = {0.22, 0.44, 0.85, 0.20};
+            m.outerRim     = {1.00, 1.00, 1.00, 0.66};
+            m.topHighlight = {1.00, 1.00, 1.00, 0.92};
+            m.bottomEdge   = {0.44, 0.50, 0.60, 0.28};
+            m.internalSheen = {1.00, 1.00, 1.00, 0.20};
+            m.shadowColor  = {0.10, 0.14, 0.22, 0.16};
+            break;
+        case GlassTier::Interactive:
+            m.radius = 8.0;
+            m.shadowDepth = 4.0;
+            m.fill         = {1.00, 1.00, 1.00, 0.18};
+            m.fillHover    = {1.00, 1.00, 1.00, 0.52};
+            m.fillPressed  = {0.88, 0.91, 0.96, 0.72};
+            m.fillSelected = {1.00, 1.00, 1.00, 0.68};
+            m.outerRim     = {0.66, 0.72, 0.82, 0.46};
+            m.topHighlight = {1.00, 1.00, 1.00, 0.85};
+            m.bottomEdge   = {0.42, 0.48, 0.58, 0.22};
+            m.internalSheen = {1.00, 1.00, 1.00, 0.22};
+            m.shadowColor  = {0.10, 0.14, 0.22, 0.08};
+            break;
+        case GlassTier::SubtleTrack:
+            m.radius = 8.0;
+            m.shadowDepth = 0.0;
+            m.fill         = {0.12, 0.16, 0.24, 0.08};
+            m.fillHover    = {0.12, 0.16, 0.24, 0.12};
+            m.fillPressed  = {0.12, 0.16, 0.24, 0.16};
+            m.fillSelected = {0.12, 0.16, 0.24, 0.14};
+            m.outerRim     = {0.55, 0.62, 0.72, 0.22};
+            m.topHighlight = {1.00, 1.00, 1.00, 0.45};
+            m.bottomEdge   = {0.35, 0.42, 0.52, 0.16};
+            m.internalSheen = {1.00, 1.00, 1.00, 0.06};
+            m.shadowColor  = {0.00, 0.00, 0.00, 0.00};
+            break;
+        }
+    }
+    return m;
+}
+
+RgbaF mixRgba(const RgbaF& a, const RgbaF& b, double t) {
+    const double u = std::clamp(t, 0.0, 1.0);
+    return {
+        a.r + (b.r - a.r) * u,
+        a.g + (b.g - a.g) * u,
+        a.b + (b.b - a.b) * u,
+        a.a + (b.a - a.a) * u
+    };
+}
 
 void renderLiquidGlassSurface(cairo_surface_t* surf, int w, int h, const ThemeTokenPalette& pal) {
     const int lw = std::clamp(w / 4, 64, 360);
@@ -133,6 +280,19 @@ void renderLiquidGlassSurface(cairo_surface_t* surf, int w, int h, const ThemeTo
     cairo_restore(cr);
     cairo_destroy(cr);
     cairo_surface_destroy(small);
+
+    if (g_ambientAuraSurf) {
+        cairo_t* acr = cairo_create(surf);
+        const int aw = cairo_image_surface_get_width(g_ambientAuraSurf);
+        const int ah = cairo_image_surface_get_height(g_ambientAuraSurf);
+        if (aw > 0 && ah > 0) {
+            cairo_scale(acr, static_cast<double>(w) / aw, static_cast<double>(h) / ah);
+            cairo_set_source_surface(acr, g_ambientAuraSurf, 0, 0);
+            cairo_pattern_set_filter(cairo_get_source(acr), CAIRO_FILTER_BILINEAR);
+            cairo_paint_with_alpha(acr, pal.darkMode ? 0.22 : 0.16);
+        }
+        cairo_destroy(acr);
+    }
 }
 
 void renderSkeuomorphicSurface(cairo_surface_t* surf, int w, int h, const ThemeTokenPalette& pal) {
@@ -229,6 +389,90 @@ void addRoundedRectPath(cairo_t* cr, double x, double y, double w, double h, dou
     cairo_close_path(cr);
 }
 
+void setThemeAmbientSource(const std::uint8_t* bgraPixels, int width, int height) {
+    if (!bgraPixels || width <= 0 || height <= 0) {
+        clearThemeAmbientSource();
+        return;
+    }
+    constexpr int aw = 48;
+    constexpr int ah = 27;
+    std::vector<double> rBuf(aw * ah * 3, 0.0);
+    std::vector<double> tmp(aw * ah * 3, 0.0);
+
+    for (int y = 0; y < ah; ++y) {
+        const int sy = std::clamp((y * height) / ah, 0, height - 1);
+        for (int x = 0; x < aw; ++x) {
+            const int sx = std::clamp((x * width) / aw, 0, width - 1);
+            const std::uint8_t* p = bgraPixels + (sy * width + sx) * 4;
+            const size_t idx = static_cast<size_t>(y * aw + x) * 3;
+            rBuf[idx + 0] = p[2];
+            rBuf[idx + 1] = p[1];
+            rBuf[idx + 2] = p[0];
+        }
+    }
+
+    // 3 passes of 5-tap separable box blur matching Windows liquid_glass.cpp
+    for (int pass = 0; pass < 3; ++pass) {
+        for (int y = 0; y < ah; ++y) {
+            for (int x = 0; x < aw; ++x) {
+                double sr = 0, sg = 0, sb = 0;
+                for (int dx = -2; dx <= 2; ++dx) {
+                    const int sx = std::clamp(x + dx, 0, aw - 1);
+                    const size_t sidx = static_cast<size_t>(y * aw + sx) * 3;
+                    sr += rBuf[sidx + 0];
+                    sg += rBuf[sidx + 1];
+                    sb += rBuf[sidx + 2];
+                }
+                const size_t didx = static_cast<size_t>(y * aw + x) * 3;
+                tmp[didx + 0] = sr / 5.0;
+                tmp[didx + 1] = sg / 5.0;
+                tmp[didx + 2] = sb / 5.0;
+            }
+        }
+        for (int y = 0; y < ah; ++y) {
+            for (int x = 0; x < aw; ++x) {
+                double sr = 0, sg = 0, sb = 0;
+                for (int dy = -2; dy <= 2; ++dy) {
+                    const int sy = std::clamp(y + dy, 0, ah - 1);
+                    const size_t sidx = static_cast<size_t>(sy * aw + x) * 3;
+                    sr += tmp[sidx + 0];
+                    sg += tmp[sidx + 1];
+                    sb += tmp[sidx + 2];
+                }
+                const size_t didx = static_cast<size_t>(y * aw + x) * 3;
+                rBuf[didx + 0] = sr / 5.0;
+                rBuf[didx + 1] = sg / 5.0;
+                rBuf[didx + 2] = sb / 5.0;
+            }
+        }
+    }
+
+    if (g_ambientAuraSurf) cairo_surface_destroy(g_ambientAuraSurf);
+    g_ambientAuraSurf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, aw, ah);
+    unsigned char* dst = cairo_image_surface_get_data(g_ambientAuraSurf);
+    const int dstStride = cairo_image_surface_get_stride(g_ambientAuraSurf);
+    for (int y = 0; y < ah; ++y) {
+        auto* row = reinterpret_cast<std::uint32_t*>(dst + y * dstStride);
+        for (int x = 0; x < aw; ++x) {
+            const size_t idx = static_cast<size_t>(y * aw + x) * 3;
+            const std::uint32_t rr = static_cast<std::uint32_t>(std::clamp<int>(static_cast<int>(rBuf[idx + 0]), 0, 255));
+            const std::uint32_t gg = static_cast<std::uint32_t>(std::clamp<int>(static_cast<int>(rBuf[idx + 1]), 0, 255));
+            const std::uint32_t bb = static_cast<std::uint32_t>(std::clamp<int>(static_cast<int>(rBuf[idx + 2]), 0, 255));
+            row[x] = (0xFFu << 24) | (rr << 16) | (gg << 8) | bb;
+        }
+    }
+    cairo_surface_mark_dirty(g_ambientAuraSurf);
+    ++g_ambientEpoch;
+}
+
+void clearThemeAmbientSource() {
+    if (g_ambientAuraSurf) {
+        cairo_surface_destroy(g_ambientAuraSurf);
+        g_ambientAuraSurf = nullptr;
+        ++g_ambientEpoch;
+    }
+}
+
 void drawThemeBackdrop(cairo_t* cr, int width, int height, ThemeMode mode, bool darkMode) {
     if (width <= 0 || height <= 0) return;
     const ThemeTokenPalette& pal = getThemeTokenPalette(mode, darkMode);
@@ -241,13 +485,15 @@ void drawThemeBackdrop(cairo_t* cr, int width, int height, ThemeMode mode, bool 
     }
 
     if (!g_backdropCache.surface || g_backdropCache.width != width || g_backdropCache.height != height ||
-        g_backdropCache.mode != mode || g_backdropCache.darkMode != darkMode) {
+        g_backdropCache.mode != mode || g_backdropCache.darkMode != darkMode ||
+        (pal.style == ThemeSurfaceStyle::LiquidGlass && g_backdropCache.ambientEpoch != g_ambientEpoch)) {
         if (g_backdropCache.surface) cairo_surface_destroy(g_backdropCache.surface);
         g_backdropCache.surface = cairo_image_surface_create(CAIRO_FORMAT_RGB24, width, height);
         g_backdropCache.width = width;
         g_backdropCache.height = height;
         g_backdropCache.mode = mode;
         g_backdropCache.darkMode = darkMode;
+        g_backdropCache.ambientEpoch = g_ambientEpoch;
         if (pal.style == ThemeSurfaceStyle::LiquidGlass) {
             renderLiquidGlassSurface(g_backdropCache.surface, width, height, pal);
         } else {
@@ -258,6 +504,320 @@ void drawThemeBackdrop(cairo_t* cr, int width, int height, ThemeMode mode, bool 
     cairo_set_source_surface(cr, g_backdropCache.surface, 0, 0);
     cairo_paint(cr);
 }
+
+void drawGlassTierPanel(cairo_t* cr, const CairoRect& rect, GlassTier tier, bool darkMode,
+                        bool hovered, bool pressed, bool selected,
+                        const ThemeRgb* accentTint, double radiusOverride) {
+    if (rect.w <= 0.0 || rect.h <= 0.0) return;
+    const GlassMaterialSpec mat = getGlassMaterialSpec(tier, darkMode);
+    const double rad = radiusOverride >= 0.0 ? radiusOverride : mat.radius;
+
+    // 1. 3-layer soft drop shadow matching Windows liquid_glass.cpp
+    if (mat.shadowDepth > 0.5 && tier != GlassTier::SubtleTrack) {
+        constexpr double kLayers[3] = {1.0, 0.62, 0.30};
+        constexpr double kAlphas[3] = {0.22, 0.42, 0.65};
+        for (int i = 0; i < 3; ++i) {
+            const double pad = mat.shadowDepth * kLayers[i];
+            const double yOff = pad * 0.42;
+            const CairoRect sRect{rect.x - pad * 0.35, rect.y + yOff - pad * 0.15,
+                                  rect.w + pad * 0.70, rect.h + pad * 0.85};
+            addRoundedRectPath(cr, sRect.x, sRect.y, sRect.w, sRect.h, rad + pad * 0.35);
+            cairo_set_source_rgba(cr, mat.shadowColor.r, mat.shadowColor.g, mat.shadowColor.b,
+                                  mat.shadowColor.a * kAlphas[i]);
+            cairo_fill(cr);
+        }
+    }
+
+    // 2. Main translucent frosted surface fill
+    RgbaF fill = mat.fill;
+    if (hovered) fill = mat.fillHover;
+    if (selected) fill = mixRgba(fill, mat.fillSelected, 0.85);
+    if (pressed) fill = mixRgba(fill, mat.fillPressed, 0.90);
+    if (accentTint) {
+        const RgbaF accentRgba{accentTint->r / 255.0, accentTint->g / 255.0, accentTint->b / 255.0,
+                               std::min(0.90, fill.a + 0.16)};
+        fill = mixRgba(fill, accentRgba, pressed ? 0.65 : (hovered ? 0.55 : 0.42));
+    }
+
+    addRoundedRectPath(cr, rect.x, rect.y, rect.w, rect.h, rad);
+    cairo_set_source_rgba(cr, fill.r, fill.g, fill.b, fill.a);
+    cairo_fill(cr);
+
+    // 3. Top internal sheen gradient (0.0 -> 0.58 height)
+    if (mat.internalSheen.a > 0.005) {
+        cairo_save(cr);
+        addRoundedRectPath(cr, rect.x, rect.y, rect.w, rect.h, rad);
+        cairo_clip(cr);
+        cairo_pattern_t* sheen = cairo_pattern_create_linear(rect.x, rect.y, rect.x, rect.y + rect.h * 0.58);
+        const double sheenAlpha = pressed ? mat.internalSheen.a * 1.35 : mat.internalSheen.a;
+        cairo_pattern_add_color_stop_rgba(sheen, 0.0, mat.internalSheen.r, mat.internalSheen.g, mat.internalSheen.b, sheenAlpha);
+        cairo_pattern_add_color_stop_rgba(sheen, 1.0, mat.internalSheen.r, mat.internalSheen.g, mat.internalSheen.b, 0.0);
+        cairo_set_source(cr, sheen);
+        cairo_rectangle(cr, rect.x, rect.y, rect.w, rect.h * 0.60);
+        cairo_fill(cr);
+        cairo_pattern_destroy(sheen);
+        cairo_restore(cr);
+    }
+
+    // 4. Outer translucent rim (inset 0.5px)
+    if (rect.w > 2.0 && rect.h > 2.0) {
+        addRoundedRectPath(cr, rect.x + 0.5, rect.y + 0.5, rect.w - 1.0, rect.h - 1.0, std::max(0.0, rad - 0.5));
+        cairo_set_source_rgba(cr, mat.outerRim.r, mat.outerRim.g, mat.outerRim.b,
+                              hovered ? std::min(1.0, mat.outerRim.a * 1.45) : mat.outerRim.a);
+        cairo_set_line_width(cr, 1.0);
+        cairo_stroke(cr);
+    }
+
+    // 5. Diagonal 1px specular / caustic inner rim (inset 1.25px)
+    if (rect.w > 6.0 && rect.h > 6.0) {
+        const double inset = 1.25;
+        addRoundedRectPath(cr, rect.x + inset, rect.y + inset, rect.w - inset * 2.0, rect.h - inset * 2.0,
+                           std::max(0.0, rad - inset));
+        cairo_pattern_t* rimGrad = cairo_pattern_create_linear(rect.x, rect.y, rect.x + rect.w, rect.y + rect.h);
+        const RgbaF& c0 = pressed ? mat.bottomEdge : mat.topHighlight;
+        const RgbaF& c2 = pressed ? mat.topHighlight : mat.bottomEdge;
+        cairo_pattern_add_color_stop_rgba(rimGrad, 0.00, c0.r, c0.g, c0.b, c0.a);
+        cairo_pattern_add_color_stop_rgba(rimGrad, 0.48, 1.0, 1.0, 1.0, 0.02);
+        cairo_pattern_add_color_stop_rgba(rimGrad, 1.00, c2.r, c2.g, c2.b, c2.a);
+        cairo_set_source(cr, rimGrad);
+        cairo_set_line_width(cr, 1.0);
+        cairo_stroke(cr);
+        cairo_pattern_destroy(rimGrad);
+    }
+}
+
+void drawSkeuoWell(cairo_t* cr, const CairoRect& rect, const ThemeTokenPalette& pal, double radius) {
+    if (rect.w <= 2.0 || rect.h <= 2.0) return;
+    const ThemeRgb wellBg = (pal.style == ThemeSurfaceStyle::Skeuomorphic)
+        ? (pal.darkMode ? ThemeRgb{18, 20, 25} : ThemeRgb{208, 213, 221})
+        : pal.sidebar;
+    addRoundedRectPath(cr, rect.x, rect.y, rect.w, rect.h, radius);
+    cairoSetRgb(cr, wellBg);
+    cairo_fill(cr);
+
+    if (pal.style == ThemeSurfaceStyle::Skeuomorphic) {
+        cairo_set_line_width(cr, 1.0);
+        cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, pal.darkMode ? 0.55 : 0.16);
+        cairo_move_to(cr, rect.x + radius, rect.y + 1.0);
+        cairo_line_to(cr, rect.x + rect.w - radius, rect.y + 1.0);
+        cairo_stroke(cr);
+
+        cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, pal.darkMode ? 0.08 : 0.78);
+        cairo_move_to(cr, rect.x + radius, rect.y + rect.h - 0.5);
+        cairo_line_to(cr, rect.x + rect.w - radius, rect.y + rect.h - 0.5);
+        cairo_stroke(cr);
+    }
+
+    addRoundedRectPath(cr, rect.x + 0.5, rect.y + 0.5, rect.w - 1.0, rect.h - 1.0, radius);
+    cairoSetRgb(cr, pal.border, pal.darkMode ? 0.70 : 0.65);
+    cairo_set_line_width(cr, 1.0);
+    cairo_stroke(cr);
+}
+
+void drawAuroraIcon(cairo_t* cr, const CairoRect& rect, AuroraIcon icon, const ThemeRgb& color,
+                    double alpha, double strokePx) {
+    if (icon == AuroraIcon::None || rect.w <= 4.0 || rect.h <= 4.0) return;
+    const double cx = rect.x + rect.w * 0.5;
+    const double cy = rect.y + rect.h * 0.5;
+    const double s = std::min(rect.w, rect.h) * 0.52;
+    const double r = s * 0.5;
+
+    cairo_save(cr);
+    cairoSetRgb(cr, color, alpha);
+    cairo_set_line_width(cr, strokePx);
+    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+
+    switch (icon) {
+    case AuroraIcon::AuroraPrism:
+        cairo_move_to(cr, cx, cy - r * 1.05);
+        cairo_line_to(cr, cx + r * 0.95, cy + r * 0.78);
+        cairo_line_to(cr, cx - r * 0.95, cy + r * 0.78);
+        cairo_close_path(cr);
+        cairo_stroke(cr);
+        cairo_move_to(cr, cx, cy - r * 1.05);
+        cairo_line_to(cr, cx + r * 0.15, cy + r * 0.78);
+        cairo_stroke(cr);
+        break;
+    case AuroraIcon::Sun:
+        cairo_arc(cr, cx, cy, r * 0.44, 0, 6.2831853);
+        cairo_stroke(cr);
+        for (int i = 0; i < 8; ++i) {
+            const double a = i * (3.14159265 / 4.0);
+            cairo_move_to(cr, cx + std::cos(a) * r * 0.68, cy + std::sin(a) * r * 0.68);
+            cairo_line_to(cr, cx + std::cos(a) * r * 0.96, cy + std::sin(a) * r * 0.96);
+            cairo_stroke(cr);
+        }
+        break;
+    case AuroraIcon::Moon:
+        cairo_arc(cr, cx - r * 0.12, cy, r * 0.76, -0.9, 2.5);
+        cairo_arc_negative(cr, cx + r * 0.25, cy - r * 0.18, r * 0.56, 2.15, -0.55);
+        cairo_close_path(cr);
+        cairo_stroke(cr);
+        break;
+    case AuroraIcon::Sidebar:
+        addRoundedRectPath(cr, cx - r * 0.95, cy - r * 0.72, r * 1.90, r * 1.44, 2.0);
+        cairo_stroke(cr);
+        cairo_move_to(cr, cx + r * 0.30, cy - r * 0.72);
+        cairo_line_to(cr, cx + r * 0.30, cy + r * 0.72);
+        cairo_stroke(cr);
+        break;
+    case AuroraIcon::Minimize:
+        cairo_move_to(cr, cx - r * 0.62, cy + r * 0.28);
+        cairo_line_to(cr, cx + r * 0.62, cy + r * 0.28);
+        cairo_stroke(cr);
+        break;
+    case AuroraIcon::Theater:
+        addRoundedRectPath(cr, cx - r * 0.92, cy - r * 0.62, r * 1.84, r * 1.24, 1.8);
+        cairo_stroke(cr);
+        cairo_move_to(cr, cx - r * 0.50, cy - r * 0.28);
+        cairo_line_to(cr, cx + r * 0.50, cy - r * 0.28);
+        cairo_stroke(cr);
+        break;
+    case AuroraIcon::Close:
+        cairo_move_to(cr, cx - r * 0.56, cy - r * 0.56);
+        cairo_line_to(cr, cx + r * 0.56, cy + r * 0.56);
+        cairo_move_to(cr, cx + r * 0.56, cy - r * 0.56);
+        cairo_line_to(cr, cx - r * 0.56, cy + r * 0.56);
+        cairo_stroke(cr);
+        break;
+    case AuroraIcon::Maximize:
+        addRoundedRectPath(cr, cx - r * 0.65, cy - r * 0.65, r * 1.30, r * 1.30, 1.5);
+        cairo_stroke(cr);
+        break;
+    case AuroraIcon::Play:
+        cairo_move_to(cr, cx - r * 0.42, cy - r * 0.68);
+        cairo_line_to(cr, cx + r * 0.72, cy);
+        cairo_line_to(cr, cx - r * 0.42, cy + r * 0.68);
+        cairo_close_path(cr);
+        cairo_fill(cr);
+        break;
+    case AuroraIcon::Pause:
+        cairo_rectangle(cr, cx - r * 0.50, cy - r * 0.62, r * 0.34, r * 1.24);
+        cairo_rectangle(cr, cx + r * 0.16, cy - r * 0.62, r * 0.34, r * 1.24);
+        cairo_fill(cr);
+        break;
+    case AuroraIcon::Back10:
+        cairo_move_to(cr, cx + r * 0.05, cy - r * 0.56);
+        cairo_line_to(cr, cx - r * 0.66, cy);
+        cairo_line_to(cr, cx + r * 0.05, cy + r * 0.56);
+        cairo_move_to(cr, cx + r * 0.68, cy - r * 0.56);
+        cairo_line_to(cr, cx - r * 0.03, cy);
+        cairo_line_to(cr, cx + r * 0.68, cy + r * 0.56);
+        cairo_stroke(cr);
+        break;
+    case AuroraIcon::Fwd10:
+        cairo_move_to(cr, cx - r * 0.68, cy - r * 0.56);
+        cairo_line_to(cr, cx + r * 0.03, cy);
+        cairo_line_to(cr, cx - r * 0.68, cy + r * 0.56);
+        cairo_move_to(cr, cx - r * 0.05, cy - r * 0.56);
+        cairo_line_to(cr, cx + r * 0.66, cy);
+        cairo_line_to(cr, cx - r * 0.05, cy + r * 0.56);
+        cairo_stroke(cr);
+        break;
+    case AuroraIcon::Next:
+        cairo_move_to(cr, cx - r * 0.64, cy - r * 0.58);
+        cairo_line_to(cr, cx + r * 0.28, cy);
+        cairo_line_to(cr, cx - r * 0.64, cy + r * 0.58);
+        cairo_close_path(cr);
+        cairo_fill(cr);
+        cairo_rectangle(cr, cx + r * 0.42, cy - r * 0.58, r * 0.22, r * 1.16);
+        cairo_fill(cr);
+        break;
+    case AuroraIcon::Shuffle:
+        cairo_move_to(cr, cx - r * 0.80, cy - r * 0.42);
+        cairo_line_to(cr, cx - r * 0.20, cy - r * 0.42);
+        cairo_line_to(cr, cx + r * 0.22, cy + r * 0.42);
+        cairo_line_to(cr, cx + r * 0.78, cy + r * 0.42);
+        cairo_move_to(cr, cx - r * 0.80, cy + r * 0.42);
+        cairo_line_to(cr, cx - r * 0.20, cy + r * 0.42);
+        cairo_line_to(cr, cx + r * 0.22, cy - r * 0.42);
+        cairo_line_to(cr, cx + r * 0.78, cy - r * 0.42);
+        cairo_stroke(cr);
+        break;
+    case AuroraIcon::Repeat:
+        addRoundedRectPath(cr, cx - r * 0.78, cy - r * 0.48, r * 1.56, r * 0.96, r * 0.34);
+        cairo_stroke(cr);
+        cairo_move_to(cr, cx + r * 0.55, cy - r * 0.72);
+        cairo_line_to(cr, cx + r * 0.86, cy - r * 0.48);
+        cairo_line_to(cr, cx + r * 0.55, cy - r * 0.24);
+        cairo_stroke(cr);
+        break;
+    case AuroraIcon::VolumeHigh:
+    case AuroraIcon::VolumeMuted:
+        cairo_move_to(cr, cx - r * 0.72, cy - r * 0.26);
+        cairo_line_to(cr, cx - r * 0.35, cy - r * 0.26);
+        cairo_line_to(cr, cx + r * 0.12, cy - r * 0.64);
+        cairo_line_to(cr, cx + r * 0.12, cy + r * 0.64);
+        cairo_line_to(cr, cx - r * 0.35, cy + r * 0.26);
+        cairo_line_to(cr, cx - r * 0.72, cy + r * 0.26);
+        cairo_close_path(cr);
+        cairo_fill(cr);
+        if (icon == AuroraIcon::VolumeHigh) {
+            cairo_arc(cr, cx + r * 0.16, cy, r * 0.42, -0.85, 0.85);
+            cairo_stroke(cr);
+            cairo_arc(cr, cx + r * 0.16, cy, r * 0.74, -0.85, 0.85);
+            cairo_stroke(cr);
+        } else {
+            cairo_move_to(cr, cx + r * 0.36, cy - r * 0.34);
+            cairo_line_to(cr, cx + r * 0.84, cy + r * 0.34);
+            cairo_move_to(cr, cx + r * 0.84, cy - r * 0.34);
+            cairo_line_to(cr, cx + r * 0.36, cy + r * 0.34);
+            cairo_stroke(cr);
+        }
+        break;
+    case AuroraIcon::BoostBolt:
+        cairo_move_to(cr, cx + r * 0.12, cy - r * 0.82);
+        cairo_line_to(cr, cx - r * 0.46, cy + r * 0.06);
+        cairo_line_to(cr, cx + r * 0.05, cy + r * 0.06);
+        cairo_line_to(cr, cx - r * 0.18, cy + r * 0.82);
+        cairo_line_to(cr, cx + r * 0.50, cy - r * 0.08);
+        cairo_line_to(cr, cx - r * 0.02, cy - r * 0.08);
+        cairo_close_path(cr);
+        cairo_fill(cr);
+        break;
+    case AuroraIcon::Subtitles:
+        addRoundedRectPath(cr, cx - r * 0.88, cy - r * 0.62, r * 1.76, r * 1.24, 2.2);
+        cairo_stroke(cr);
+        cairo_move_to(cr, cx - r * 0.54, cy + r * 0.18);
+        cairo_line_to(cr, cx - r * 0.06, cy + r * 0.18);
+        cairo_move_to(cr, cx + r * 0.14, cy + r * 0.18);
+        cairo_line_to(cr, cx + r * 0.54, cy + r * 0.18);
+        cairo_stroke(cr);
+        break;
+    case AuroraIcon::Snapshot:
+        addRoundedRectPath(cr, cx - r * 0.86, cy - r * 0.54, r * 1.72, r * 1.18, 2.2);
+        cairo_stroke(cr);
+        cairo_arc(cr, cx, cy + r * 0.05, r * 0.32, 0, 6.2831853);
+        cairo_stroke(cr);
+        break;
+    case AuroraIcon::Pip:
+        addRoundedRectPath(cr, cx - r * 0.88, cy - r * 0.64, r * 1.76, r * 1.28, 2.0);
+        cairo_stroke(cr);
+        cairo_rectangle(cr, cx + r * 0.05, cy + r * 0.02, r * 0.66, r * 0.46);
+        cairo_fill(cr);
+        break;
+    case AuroraIcon::Fullscreen:
+        cairo_move_to(cr, cx - r * 0.78, cy - r * 0.25); cairo_line_to(cr, cx - r * 0.78, cy - r * 0.66); cairo_line_to(cr, cx - r * 0.30, cy - r * 0.66);
+        cairo_move_to(cr, cx + r * 0.30, cy - r * 0.66); cairo_line_to(cr, cx + r * 0.78, cy - r * 0.66); cairo_line_to(cr, cx + r * 0.78, cy - r * 0.25);
+        cairo_move_to(cr, cx - r * 0.78, cy + r * 0.25); cairo_line_to(cr, cx - r * 0.78, cy + r * 0.66); cairo_line_to(cr, cx - r * 0.30, cy + r * 0.66);
+        cairo_move_to(cr, cx + r * 0.30, cy + r * 0.66); cairo_line_to(cr, cx + r * 0.78, cy + r * 0.66); cairo_line_to(cr, cx + r * 0.78, cy + r * 0.25);
+        cairo_stroke(cr);
+        break;
+    case AuroraIcon::FullscreenExit:
+        cairo_move_to(cr, cx - r * 0.30, cy - r * 0.66); cairo_line_to(cr, cx - r * 0.30, cy - r * 0.26); cairo_line_to(cr, cx - r * 0.76, cy - r * 0.26);
+        cairo_move_to(cr, cx + r * 0.30, cy - r * 0.66); cairo_line_to(cr, cx + r * 0.30, cy - r * 0.26); cairo_line_to(cr, cx + r * 0.76, cy - r * 0.26);
+        cairo_move_to(cr, cx - r * 0.30, cy + r * 0.66); cairo_line_to(cr, cx - r * 0.30, cy + r * 0.26); cairo_line_to(cr, cx - r * 0.76, cy + r * 0.26);
+        cairo_move_to(cr, cx + r * 0.30, cy + r * 0.66); cairo_line_to(cr, cx + r * 0.30, cy + r * 0.26); cairo_line_to(cr, cx + r * 0.76, cy + r * 0.26);
+        cairo_stroke(cr);
+        break;
+    case AuroraIcon::None:
+        break;
+    }
+    cairo_restore(cr);
+}
+
+
 
 void drawThemePanel(cairo_t* cr, const CairoRect& rect, const ThemeTokenPalette& pal,
                     bool elevated, double radiusOverride, double glassAlpha) {
@@ -282,43 +842,8 @@ void drawThemePanel(cairo_t* cr, const CairoRect& rect, const ThemeTokenPalette&
     }
 
     if (pal.style == ThemeSurfaceStyle::LiquidGlass) {
-        // Soft ambient drop shadow layers
-        for (int s = 3; s >= 1; --s) {
-            addRoundedRectPath(cr, rect.x, rect.y + s * 1.2, rect.w, rect.h, rad);
-            cairoSetRgb(cr, pal.shadow, (pal.darkMode ? 0.16 : 0.08) / s);
-            cairo_fill(cr);
-        }
-        const double alpha = (glassAlpha >= 0.0)
-            ? glassAlpha
-            : (elevated ? (pal.darkMode ? 0.62 : 0.72) : (pal.darkMode ? 0.52 : 0.64));
-        addRoundedRectPath(cr, rect.x, rect.y, rect.w, rect.h, rad);
-        cairoSetRgb(cr, elevated ? pal.panel : pal.sidebar, alpha);
-        cairo_fill(cr);
-
-        // Top specular glass highlight gradient
-        cairo_save(cr);
-        addRoundedRectPath(cr, rect.x, rect.y, rect.w, rect.h, rad);
-        cairo_clip(cr);
-        cairo_pattern_t* sheen = cairo_pattern_create_linear(rect.x, rect.y, rect.x, rect.y + std::min(rect.h * 0.45, 28.0));
-        cairo_pattern_add_color_stop_rgba(sheen, 0.0, 1.0, 1.0, 1.0, pal.darkMode ? 0.12 : 0.34);
-        cairo_pattern_add_color_stop_rgba(sheen, 1.0, 1.0, 1.0, 1.0, 0.0);
-        cairo_set_source(cr, sheen);
-        cairo_rectangle(cr, rect.x, rect.y, rect.w, rect.h * 0.5);
-        cairo_fill(cr);
-        cairo_pattern_destroy(sheen);
-        cairo_restore(cr);
-
-        // Outer neutral translucent rim + brighter top edge catchlight
-        addRoundedRectPath(cr, rect.x + 0.5, rect.y + 0.5, rect.w - 1.0, rect.h - 1.0, rad);
-        cairoSetRgb(cr, pal.border, pal.darkMode ? 0.58 : 0.72);
-        cairo_set_line_width(cr, 1.0);
-        cairo_stroke(cr);
-
-        cairoSetRgb(cr, pal.bevelLight, pal.darkMode ? 0.40 : 0.85);
-        cairo_set_line_width(cr, 1.0);
-        cairo_move_to(cr, rect.x + std::max(4.0, rad), rect.y + 1.0);
-        cairo_line_to(cr, rect.x + rect.w - std::max(4.0, rad), rect.y + 1.0);
-        cairo_stroke(cr);
+        drawGlassTierPanel(cr, rect, elevated ? GlassTier::Primary : GlassTier::Secondary,
+                           pal.darkMode, false, false, false, nullptr, radiusOverride);
         return;
     }
 
@@ -362,14 +887,42 @@ void drawThemePanel(cairo_t* cr, const CairoRect& rect, const ThemeTokenPalette&
 void drawThemeButton(cairo_t* cr, const CairoRect& rect, const std::string& label,
                      const ThemeTokenPalette& pal, const CairoButtonVisual& vis) {
     if (rect.w <= 0.0 || rect.h <= 0.0) return;
-    const double rad = vis.pill ? (rect.h * 0.5) : static_cast<double>(pal.cornerRadius);
+    const double rad = vis.pill ? (rect.h * 0.5)
+                     : vis.round ? (std::min(rect.w, rect.h) * 0.5)
+                     : static_cast<double>(pal.cornerRadius);
+
+    auto drawBtnContent = [&](const CairoRect& contentRect, const ThemeRgb& inkCol) {
+        if (vis.icon != AuroraIcon::None) {
+            const double iconSz = std::min(contentRect.w, contentRect.h) * 0.76;
+            const CairoRect iconR{
+                contentRect.x + (contentRect.w - iconSz) * 0.5,
+                contentRect.y + (contentRect.h - iconSz) * 0.5,
+                iconSz,
+                iconSz
+            };
+            drawAuroraIcon(cr, iconR, vis.icon, inkCol, 0.96, 1.75);
+            if (!vis.cornerBadge.empty()) {
+                const CairoRect br{contentRect.x + contentRect.w - 15.0, contentRect.y + contentRect.h - 12.0, 13.0, 11.0};
+                drawPangoText(cr, br, vis.cornerBadge, inkCol, 0.95, 7.5, true, true, PANGO_ALIGN_RIGHT);
+            }
+        } else if (!label.empty()) {
+            drawPangoText(cr, contentRect, label, inkCol, 1.0,
+                          vis.fontSizePt, vis.bold, vis.monospace, PANGO_ALIGN_CENTER);
+        }
+    };
 
     ThemeRgb fill = vis.hasCustomFill ? vis.fill : pal.panel;
     if (vis.active && !vis.hasCustomFill) {
         fill = vis.accentHighlight ? pal.lime : pal.accentDeep;
     }
-    if (vis.hovered && !vis.active) {
-        fill = (pal.style == ThemeSurfaceStyle::NeoBrutal) ? pal.panelHover : pal.panelHover;
+    if (vis.primaryAccent && !vis.hasCustomFill) {
+        fill = pal.accent;
+    }
+    if (vis.dangerAccent && (vis.hovered || vis.pressed)) {
+        fill = pal.danger;
+    }
+    if (vis.hovered && !vis.active && !vis.primaryAccent && !vis.dangerAccent) {
+        fill = pal.panelHover;
     }
     if (vis.pressed && pal.style != ThemeSurfaceStyle::NeoBrutal) {
         fill = adjustRgb(fill, pal.darkMode ? 12 : -14);
@@ -379,7 +932,7 @@ void drawThemeButton(cairo_t* cr, const CairoRect& rect, const std::string& labe
     if (vis.active || (vis.hovered && pal.style == ThemeSurfaceStyle::NeoBrutal)) {
         ink = pal.activeText;
     }
-    if (vis.hasCustomFill) {
+    if (vis.hasCustomFill || (vis.primaryAccent && !vis.silentRest) || (vis.dangerAccent && (vis.hovered || vis.pressed))) {
         const int luma = (static_cast<int>(fill.r) * 299 + static_cast<int>(fill.g) * 587 + static_cast<int>(fill.b) * 114) / 1000;
         ink = (luma < 128) ? ThemeRgb{248, 250, 254} : ThemeRgb{14, 16, 22};
     }
@@ -401,53 +954,47 @@ void drawThemeButton(cairo_t* cr, const CairoRect& rect, const std::string& labe
         cairo_rectangle(cr, rect.x + ox + 1.1, rect.y + oy + 1.1, rect.w - 2.2, rect.h - 2.2);
         cairo_stroke(cr);
 
-        drawPangoText(cr, {rect.x + ox, rect.y + oy, rect.w, rect.h}, label, ink, 1.0,
-                      vis.fontSizePt, vis.bold, vis.monospace, PANGO_ALIGN_CENTER);
+        drawBtnContent({rect.x + ox, rect.y + oy, rect.w, rect.h}, ink);
         return;
     }
 
     if (pal.style == ThemeSurfaceStyle::LiquidGlass) {
-        const double baseAlpha = vis.active ? (pal.darkMode ? 0.56 : 0.86)
-                               : vis.pressed ? (pal.darkMode ? 0.44 : 0.80)
-                               : vis.hovered ? (pal.darkMode ? 0.36 : 0.72)
-                               : (pal.darkMode ? 0.18 : 0.42);
-        addRoundedRectPath(cr, rect.x, rect.y, rect.w, rect.h, rad);
-        cairoSetRgb(cr, fill, baseAlpha);
-        cairo_fill(cr);
-
-        if (vis.hovered || vis.active || vis.pressed) {
-            cairo_save(cr);
-            addRoundedRectPath(cr, rect.x, rect.y, rect.w, rect.h, rad);
-            cairo_clip(cr);
-            cairo_pattern_t* bloom = cairo_pattern_create_linear(rect.x, rect.y, rect.x, rect.y + rect.h * 0.55);
-            cairo_pattern_add_color_stop_rgba(bloom, 0.0, 1.0, 1.0, 1.0, vis.active ? 0.24 : 0.18);
-            cairo_pattern_add_color_stop_rgba(bloom, 1.0, 1.0, 1.0, 1.0, 0.0);
-            cairo_set_source(cr, bloom);
-            cairo_rectangle(cr, rect.x, rect.y, rect.w, rect.h * 0.6);
-            cairo_fill(cr);
-            cairo_pattern_destroy(bloom);
-            cairo_restore(cr);
+        const ThemeRgb* accentTint = nullptr;
+        if (vis.dangerAccent && (vis.hovered || vis.pressed)) {
+            accentTint = &pal.danger;
+        } else if (vis.hasCustomFill) {
+            accentTint = &vis.fill;
+        } else if (vis.primaryAccent) {
+            accentTint = &pal.accent;
         }
-
-        addRoundedRectPath(cr, rect.x + 0.5, rect.y + 0.5, rect.w - 1.0, rect.h - 1.0, rad);
-        cairoSetRgb(cr, (vis.active || vis.hovered) ? pal.bevelLight : pal.border,
-                    vis.active ? 0.82 : (vis.hovered ? 0.68 : 0.42));
-        cairo_set_line_width(cr, 1.0);
-        cairo_stroke(cr);
-
-        drawPangoText(cr, rect, label, ink, 0.98, vis.fontSizePt, vis.bold, vis.monospace, PANGO_ALIGN_CENTER);
+        drawGlassTierPanel(cr, rect, GlassTier::Interactive, pal.darkMode,
+                           vis.hovered, vis.pressed, vis.active, accentTint, rad);
+        ThemeRgb gInk = (vis.dangerAccent && (vis.hovered || vis.pressed))
+            ? ThemeRgb{255, 255, 255}
+            : (vis.primaryAccent && !pal.darkMode ? ThemeRgb{255, 255, 255} : pal.text);
+        if (vis.hasCustomFill && !vis.silentRest) gInk = ink;
+        drawBtnContent(rect, gInk);
         return;
     }
 
     if (pal.style == ThemeSurfaceStyle::Skeuomorphic) {
+        if (vis.silentRest && !vis.hovered && !vis.pressed && !vis.active && !vis.primaryAccent) {
+            drawBtnContent(rect, pal.text);
+            return;
+        }
         const double oy = vis.pressed ? 1.0 : 0.0;
+        const ThemeRgb btnBase = vis.primaryAccent ? pal.accent
+                               : (vis.dangerAccent && (vis.hovered || vis.pressed)) ? pal.danger
+                               : vis.hasCustomFill ? vis.fill
+                               : vis.hovered ? pal.panelHover
+                               : pal.panel;
         if (!vis.pressed) {
             addRoundedRectPath(cr, rect.x, rect.y + 1.5, rect.w, rect.h, rad);
             cairoSetRgb(cr, pal.shadow, 0.48);
             cairo_fill(cr);
         }
-        const ThemeRgb topCol = vis.pressed ? adjustRgb(fill, -8) : adjustRgb(fill, 7);
-        const ThemeRgb botCol = vis.pressed ? adjustRgb(fill, 4) : adjustRgb(fill, -8);
+        const ThemeRgb topCol = vis.pressed ? adjustRgb(btnBase, -8) : adjustRgb(btnBase, 8);
+        const ThemeRgb botCol = vis.pressed ? adjustRgb(btnBase, 4) : adjustRgb(btnBase, -9);
         addRoundedRectPath(cr, rect.x, rect.y + oy, rect.w, rect.h, rad);
         cairo_pattern_t* pat = cairo_pattern_create_linear(rect.x, rect.y + oy, rect.x, rect.y + oy + rect.h);
         cairo_pattern_add_color_stop_rgb(pat, 0.0, topCol.r / 255.0, topCol.g / 255.0, topCol.b / 255.0);
@@ -462,43 +1009,75 @@ void drawThemeButton(cairo_t* cr, const CairoRect& rect, const std::string& labe
         cairo_stroke(cr);
 
         if (!vis.pressed) {
-            cairoSetRgb(cr, pal.bevelLight, pal.darkMode ? 0.35 : 0.85);
+            cairoSetRgb(cr, pal.bevelLight, pal.darkMode ? 0.35 : 0.88);
             cairo_move_to(cr, rect.x + rad + 1.5, rect.y + 1.5);
             cairo_line_to(cr, rect.x + rect.w - rad - 1.5, rect.y + 1.5);
             cairo_stroke(cr);
         }
-        drawPangoText(cr, {rect.x, rect.y + oy, rect.w, rect.h}, label, ink, 1.0,
-                      vis.fontSizePt, vis.bold, vis.monospace, PANGO_ALIGN_CENTER);
+
+        // Precision circular LED indicator dot on active toggle buttons
+        if (vis.active && !vis.primaryAccent) {
+            const ThemeRgb ledCol = vis.accentHighlight ? pal.lime : pal.accentDeep;
+            cairoSetRgb(cr, ledCol, 0.96);
+            cairo_arc(cr, rect.x + rect.w - 5.5, rect.y + oy + 5.5, 2.1, 0, 6.2831853);
+            cairo_fill(cr);
+        }
+
+        const bool darkSurface = vis.primaryAccent || (vis.dangerAccent && (vis.hovered || vis.pressed));
+        const ThemeRgb sInk = darkSurface ? ThemeRgb{255, 255, 255}
+                            : (vis.hasCustomFill ? ink : pal.text);
+        drawBtnContent({rect.x, rect.y + oy, rect.w, rect.h}, sInk);
         return;
     }
 
     // Minimal Studio
+    if (vis.silentRest && !vis.hovered && !vis.pressed && !vis.active && !vis.primaryAccent) {
+        drawBtnContent(rect, pal.text);
+        return;
+    }
     const ThemeRgb studioFill = vis.hasCustomFill ? fill
-                              : vis.active ? pal.accent
+                              : (vis.dangerAccent && (vis.hovered || vis.pressed)) ? pal.danger
+                              : vis.primaryAccent ? pal.accent
+                              : vis.active ? (pal.darkMode ? ThemeRgb{35, 42, 58} : ThemeRgb{237, 242, 253})
                               : vis.hovered ? pal.panelHover
                               : pal.panel;
-    const ThemeRgb studioInk = (vis.active && !vis.hasCustomFill) ? ThemeRgb{255, 255, 255} : ink;
+    const ThemeRgb studioInk = (vis.primaryAccent || (vis.dangerAccent && (vis.hovered || vis.pressed)))
+        ? ThemeRgb{255, 255, 255}
+        : (vis.active && !vis.hasCustomFill ? pal.accent : (vis.hasCustomFill ? ink : pal.text));
     addRoundedRectPath(cr, rect.x, rect.y, rect.w, rect.h, rad);
     cairoSetRgb(cr, studioFill);
     cairo_fill(cr);
     addRoundedRectPath(cr, rect.x + 0.5, rect.y + 0.5, rect.w - 1.0, rect.h - 1.0, rad);
-    cairoSetRgb(cr, vis.active ? pal.accent : pal.border);
+    cairoSetRgb(cr, (vis.active || vis.primaryAccent) ? pal.accent : pal.border);
     cairo_set_line_width(cr, 1.0);
     cairo_stroke(cr);
-    drawPangoText(cr, rect, label, studioInk, 1.0, vis.fontSizePt, vis.bold, vis.monospace, PANGO_ALIGN_CENTER);
+    drawBtnContent(rect, studioInk);
 }
 
 void drawThemeBadge(cairo_t* cr, const CairoRect& rect, const std::string& text,
                     const ThemeRgb& fill, const ThemeRgb& ink, const ThemeTokenPalette& pal) {
-    CairoButtonVisual vis;
-    vis.fill = fill;
-    vis.hasCustomFill = true;
-    vis.fontSizePt = 9;
-    vis.monospace = true;
-    vis.bold = true;
-    vis.pill = (pal.style == ThemeSurfaceStyle::LiquidGlass);
-    drawThemeButton(cr, rect, text, pal, vis);
-    (void)ink;
+    if (rect.w <= 2.0 || rect.h <= 2.0) return;
+    if (pal.style == ThemeSurfaceStyle::NeoBrutal) {
+        cairoSetRgb(cr, pal.shadow);
+        cairo_rectangle(cr, rect.x + 2.0, rect.y + 2.0, rect.w, rect.h);
+        cairo_fill(cr);
+        cairoSetRgb(cr, fill);
+        cairo_rectangle(cr, rect.x, rect.y, rect.w, rect.h);
+        cairo_fill(cr);
+        cairoSetRgb(cr, pal.border);
+        cairo_set_line_width(cr, 2.0);
+        cairo_rectangle(cr, rect.x + 1.0, rect.y + 1.0, rect.w - 2.0, rect.h - 2.0);
+        cairo_stroke(cr);
+        drawPangoText(cr, rect, text, ink, 1.0, 9.0, true, true, PANGO_ALIGN_CENTER);
+        return;
+    }
+    if (pal.style == ThemeSurfaceStyle::LiquidGlass) {
+        drawGlassTierPanel(cr, rect, GlassTier::Interactive, pal.darkMode, false, false, false, nullptr, 6.0);
+        drawPangoText(cr, rect, text, pal.muted, 0.95, 8.5, true, true, PANGO_ALIGN_CENTER);
+        return;
+    }
+    drawSkeuoWell(cr, rect, pal, 4.0);
+    drawPangoText(cr, rect, text, pal.muted, 1.0, 8.5, true, true, PANGO_ALIGN_CENTER);
 }
 
 void drawVolumeControl(cairo_t* cr, const CairoRect& rect, int volume0to200, bool muted,
@@ -507,24 +1086,27 @@ void drawVolumeControl(cairo_t* cr, const CairoRect& rect, int volume0to200, boo
     const int maxVol = boostEnabled ? 200 : 100;
     const double ratio = muted ? 0.0 : std::clamp(static_cast<double>(volume0to200) / maxVol, 0.0, 1.0);
 
-    // Rotary precision dial for Restrained Skeuomorphic when enough space exists
+    // Rotary precision dial (11-LED arc + optional recessed % readout) for Restrained Skeuomorphic
     if (pal.style == ThemeSurfaceStyle::Skeuomorphic && rect.w >= 34.0) {
-        const double r = std::min(rect.h * 0.44, 15.0);
-        const double cx = rect.x + rect.w * 0.5;
+        const double r = std::clamp(rect.h * 0.44, 11.0, 15.0);
+        const bool showReadout = (rect.w >= 76.0);
+        const double dialZoneW = showReadout ? (r * 2.0 + 18.0) : rect.w;
+        const double cx = rect.x + dialZoneW * 0.5;
         const double cy = rect.y + rect.h * 0.5;
 
-        // LED arc ticks
+        // 11 LED arc ticks (135..405 deg) matching Windows studio_skeuo.cpp
         const double startAngle = 135.0 * 3.14159265 / 180.0;
         const double sweep = 270.0 * 3.14159265 / 180.0;
-        for (int i = 0; i < 9; ++i) {
-            const double f = i / 8.0;
+        for (int i = 0; i < 11; ++i) {
+            const double f = i / 10.0;
             const double a = startAngle + sweep * f;
-            const double px = cx + std::cos(a) * (r + 5.0);
-            const double py = cy + std::sin(a) * (r + 5.0);
+            const double px = cx + std::cos(a) * (r + 4.5);
+            const double py = cy + std::sin(a) * (r + 4.5);
             const bool lit = !muted && (f <= ratio + 0.02);
-            const ThemeRgb ledCol = (f > 0.72 && boostEnabled) ? pal.danger : (lit ? pal.accentDeep : pal.muted);
+            const ThemeRgb ledCol = (boostEnabled && volume0to200 > 100 && i >= 6) ? pal.accentDeep
+                                  : (lit ? pal.lime : pal.muted);
             cairoSetRgb(cr, ledCol, lit ? 0.96 : 0.28);
-            cairo_arc(cr, px, py, 1.6, 0, 6.2831853);
+            cairo_arc(cr, px, py, 1.5, 0, 6.2831853);
             cairo_fill(cr);
         }
 
@@ -549,33 +1131,43 @@ void drawVolumeControl(cairo_t* cr, const CairoRect& rect, int volume0to200, boo
         cairo_stroke(cr);
 
         const double pointerAngle = startAngle + sweep * ratio;
-        cairoSetRgb(cr, muted ? pal.danger : (boostEnabled && volume0to200 > 100 ? pal.danger : pal.accent));
+        cairoSetRgb(cr, muted ? pal.danger : (boostEnabled && volume0to200 > 100 ? pal.accentDeep : pal.accent));
         cairo_set_line_width(cr, 2.0);
         cairo_move_to(cr, cx + std::cos(pointerAngle) * (r * 0.35), cy + std::sin(pointerAngle) * (r * 0.35));
         cairo_line_to(cr, cx + std::cos(pointerAngle) * (r * 0.85), cy + std::sin(pointerAngle) * (r * 0.85));
         cairo_stroke(cr);
+
+        if (showReadout) {
+            const CairoRect box{rect.x + dialZoneW + 4.0, rect.y + (rect.h - 22.0) * 0.5,
+                                rect.w - dialZoneW - 4.0, 22.0};
+            drawSkeuoWell(cr, box, pal, 4.0);
+            char txt[24]{};
+            if (muted) std::snprintf(txt, sizeof(txt), "MUTE");
+            else std::snprintf(txt, sizeof(txt), "%d%%", volume0to200);
+            drawPangoText(cr, box, txt, muted ? pal.danger : pal.text, 1.0, 8.5, true, true, PANGO_ALIGN_CENTER);
+        }
         return;
     }
 
-    // Stepped neo-brutalist volume bars or sleek Studio/Liquid Glass volume bar
+    // Stepped 10-bar diagonal neo-brutalist volume meter matching Windows main_window.cpp
     if (pal.style == ThemeSurfaceStyle::NeoBrutal) {
         constexpr int kBars = 10;
+        const int litBars = muted ? 0 : static_cast<int>(std::lround(ratio * kBars));
         const double gap = 3.0;
         const double bw = std::max(3.0, (rect.w - gap * (kBars - 1)) / kBars);
         for (int i = 0; i < kBars; ++i) {
-            const double f = static_cast<double>(i + 1) / kBars;
-            const double bh = rect.h * (0.35 + 0.65 * f);
+            const double bh = rect.h * (i + 3) / 12.0;
             const double bx = rect.x + i * (bw + gap);
             const double by = rect.y + rect.h - bh;
-            const bool active = !muted && (ratio >= (static_cast<double>(i) / kBars) + 0.02);
+            const bool active = !muted && (i < litBars);
             const ThemeRgb col = !active ? pal.panel
-                               : (volume0to200 > 100 && i >= 7) ? pal.danger
-                               : (i >= 8) ? pal.accentDeep : pal.accent;
+                               : (boostEnabled && i >= 5) ? pal.danger
+                               : (i >= 8) ? pal.lime : pal.accent;
             cairoSetRgb(cr, col);
             cairo_rectangle(cr, bx, by, bw, bh);
             cairo_fill(cr);
             cairoSetRgb(cr, pal.border);
-            cairo_set_line_width(cr, 1.5);
+            cairo_set_line_width(cr, 1.8);
             cairo_rectangle(cr, bx, by, bw, bh);
             cairo_stroke(cr);
         }
@@ -712,10 +1304,40 @@ void drawTimelineTrack(cairo_t* cr, const CairoRect& rect, double fraction, doub
     }
 
     const double tx = rect.x + rect.w * prog;
-    const double tr = (hovering || dragging) ? 7.0 : 5.0;
+    if (pal.style == ThemeSurfaceStyle::Skeuomorphic) {
+        const double fw = 11.0;
+        const double fh = (hovering || dragging) ? 16.8 : 14.4;
+        const CairoRect thumb{std::clamp(tx - fw * 0.5, rect.x, rect.x + rect.w - fw),
+                              rect.y + (rect.h - fh) * 0.5, fw, fh};
+        addRoundedRectPath(cr, thumb.x, thumb.y + 1.5, thumb.w, thumb.h, 3.0);
+        cairoSetRgb(cr, pal.shadow, 0.55);
+        cairo_fill(cr);
+        addRoundedRectPath(cr, thumb.x, thumb.y, thumb.w, thumb.h, 3.0);
+        const ThemeRgb tTop = adjustRgb(pal.panel, 10);
+        const ThemeRgb tBot = adjustRgb(pal.panel, -12);
+        cairo_pattern_t* pat = cairo_pattern_create_linear(thumb.x, thumb.y, thumb.x, thumb.y + thumb.h);
+        cairo_pattern_add_color_stop_rgb(pat, 0.0, tTop.r / 255.0, tTop.g / 255.0, tTop.b / 255.0);
+        cairo_pattern_add_color_stop_rgb(pat, 1.0, tBot.r / 255.0, tBot.g / 255.0, tBot.b / 255.0);
+        cairo_set_source(cr, pat);
+        cairo_fill(cr);
+        cairo_pattern_destroy(pat);
+        addRoundedRectPath(cr, thumb.x + 0.5, thumb.y + 0.5, thumb.w - 1.0, thumb.h - 1.0, 2.5);
+        cairoSetRgb(cr, pal.border);
+        cairo_set_line_width(cr, 1.0);
+        cairo_stroke(cr);
+        // Center vertical knurl grip line
+        cairoSetRgb(cr, pal.accent, 0.85);
+        cairo_set_line_width(cr, 1.5);
+        cairo_move_to(cr, thumb.x + thumb.w * 0.5, thumb.y + 3.0);
+        cairo_line_to(cr, thumb.x + thumb.w * 0.5, thumb.y + thumb.h - 3.0);
+        cairo_stroke(cr);
+        return;
+    }
+
+    const double tr = (hovering || dragging) ? 6.8 : 4.6;
     if (pal.style == ThemeSurfaceStyle::LiquidGlass && (hovering || dragging)) {
-        cairoSetRgb(cr, pal.accent, 0.28);
-        cairo_arc(cr, tx, rect.y + rect.h * 0.5, tr + 4.0, 0, 6.2831853);
+        cairoSetRgb(cr, pal.accent, 0.30);
+        cairo_arc(cr, tx, rect.y + rect.h * 0.5, tr + 3.5, 0, 6.2831853);
         cairo_fill(cr);
     }
     cairoSetRgb(cr, pal.shadow, 0.35);
@@ -897,7 +1519,23 @@ std::string buildGtkDialogCss(const ThemeTokenPalette& pal) {
     const int rad = pal.style == ThemeSurfaceStyle::NeoBrutal ? 0 : pal.cornerRadius;
     const int bw = pal.style == ThemeSurfaceStyle::NeoBrutal ? 2 : 1;
     std::ostringstream css;
-    css << "window.aurora-dialog, dialog.aurora-dialog, popover.aurora-popover contents {\n"
+    css << "popover.aurora-custom-popover, popover.aurora-custom-popover > contents {\n"
+        << "  background: transparent;\n"
+        << "  background-color: transparent;\n"
+        << "  border: none;\n"
+        << "  box-shadow: none;\n"
+        << "  padding: 0;\n"
+        << "  margin: 0;\n"
+        << "}\n"
+        << "entry.aurora-custom-entry {\n"
+        << "  background-color: " << hexCss(pal.panel) << ";\n"
+        << "  color: " << hexCss(pal.text) << ";\n"
+        << "  border: " << bw << "px solid " << hexCss(pal.border) << ";\n"
+        << "  border-radius: " << rad << "px;\n"
+        << "  padding: 2px 6px;\n"
+        << "  min-height: 22px;\n"
+        << "}\n"
+        << "window.aurora-dialog, dialog.aurora-dialog, popover.aurora-popover contents {\n"
         << "  background-color: " << rgbaCss(pal.background, pal.style == ThemeSurfaceStyle::LiquidGlass ? 0.90 : 0.98) << ";\n"
         << "  color: " << hexCss(pal.text) << ";\n"
         << "  border: " << bw << "px solid " << hexCss(pal.border) << ";\n"

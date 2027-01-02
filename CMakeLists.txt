@@ -191,6 +191,8 @@ else()
         src/linux/linux_integration.h
         src/linux/linux_dialogs.cpp
         src/linux/linux_dialogs.h
+        src/linux/linux_menus.cpp
+        src/linux/linux_menus.h
         src/linux/linux_window.cpp
         src/linux/linux_window.h
     )

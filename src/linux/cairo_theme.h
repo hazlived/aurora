@@ -2,9 +2,11 @@
 
 #include "../ui/theme_tokens.h"
 #include <cairo.h>
+#include <cstdint>
 #include <gtk/gtk.h>
 #include <pango/pangocairo.h>
 #include <string>
+#include <vector>
 
 namespace aurora::linux_ui {
 
@@ -19,17 +21,57 @@ struct CairoRect {
     }
 };
 
+enum class AuroraIcon {
+    None = 0,
+    AuroraPrism,
+    Sun,
+    Moon,
+    Sidebar,
+    Minimize,
+    Theater,
+    Close,
+    Maximize,
+    Back10,
+    Play,
+    Pause,
+    Fwd10,
+    Next,
+    Shuffle,
+    Repeat,
+    VolumeHigh,
+    VolumeMuted,
+    BoostBolt,
+    Subtitles,
+    Snapshot,
+    Pip,
+    Fullscreen,
+    FullscreenExit
+};
+
+enum class GlassTier {
+    Primary = 0,
+    Secondary = 1,
+    Interactive = 2,
+    SubtleTrack = 3
+};
+
 struct CairoButtonVisual {
     ThemeRgb fill{};
     bool hasCustomFill = false;
     bool active = false;
     bool hovered = false;
     bool pressed = false;
-    bool accentHighlight = false;
+    bool accentHighlight = false;  // NeoBrutal lime / accent tint
+    bool primaryAccent = false;    // Accent fill in modern themes (Open, Play, Apply)
+    bool dangerAccent = false;     // Danger hover/fill (Close)
+    bool silentRest = false;       // Transparent at rest unless hovered/active/pressed (Skeuo/Studio nav)
     bool pill = false;
+    bool round = false;
     int fontSizePt = 10;
     bool monospace = false;
     bool bold = true;
+    AuroraIcon icon = AuroraIcon::None;
+    std::string cornerBadge;       // Small sub-badge on icon buttons (e.g. "1", "2x", "+")
 };
 
 /** Set Cairo source color from ThemeRgb + normalized alpha [0, 1]. */
@@ -40,14 +82,30 @@ inline void cairoSetRgb(cairo_t* cr, const ThemeRgb& c, double alpha = 1.0) {
 /** Add a rounded (or sharp when radius <= 0.5) rectangle path to Cairo context. */
 void addRoundedRectPath(cairo_t* cr, double x, double y, double w, double h, double radius);
 
-/** Draw the cached window background (Neo-Brutal solid, Studio calm, Skeuo brushed metal, or Liquid Glass caustics). */
+/** Provide downsampled ambient BGRA pixels (from cover art or video thumbnail) for Liquid Glass aura. */
+void setThemeAmbientSource(const std::uint8_t* bgraPixels, int width, int height);
+void clearThemeAmbientSource();
+
+/** Draw the cached window background (Neo-Brutal solid, Studio calm, Skeuo brushed metal, or Liquid Glass aura). */
 void drawThemeBackdrop(cairo_t* cr, int width, int height, ThemeMode mode, bool darkMode);
 
 /** Draw a themed container / panel (sidebar, toolbar card, overlay glass dock, tooltip). */
 void drawThemePanel(cairo_t* cr, const CairoRect& rect, const ThemeTokenPalette& pal,
                     bool elevated = false, double radiusOverride = -1.0, double glassAlpha = -1.0);
 
-/** Draw a themed tactile button across all 4 design languages (Neo-Brutal, Skeuomorphic, Liquid Glass, Studio). */
+/** Draw a 4-tier iOS Liquid Glass surface matching Windows drawGlassPanel. */
+void drawGlassTierPanel(cairo_t* cr, const CairoRect& rect, GlassTier tier, bool darkMode,
+                        bool hovered = false, bool pressed = false, bool selected = false,
+                        const ThemeRgb* accentTint = nullptr, double radiusOverride = -1.0);
+
+/** Draw a recessed Skeuomorphic / Studio control well (time readout, rotary readout, slider well). */
+void drawSkeuoWell(cairo_t* cr, const CairoRect& rect, const ThemeTokenPalette& pal, double radius = 4.0);
+
+/** Draw a crisp monochrome vector icon inside rect. */
+void drawAuroraIcon(cairo_t* cr, const CairoRect& rect, AuroraIcon icon, const ThemeRgb& color,
+                    double alpha = 1.0, double strokePx = 1.7);
+
+/** Draw a themed tactile button across all 4 design languages (Neo-Brutalist, Skeuomorphic, Liquid Glass, Studio). */
 void drawThemeButton(cairo_t* cr, const CairoRect& rect, const std::string& label,
                      const ThemeTokenPalette& pal, const CairoButtonVisual& vis);
 
