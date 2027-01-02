@@ -135,7 +135,11 @@ Result<MediaInfo> MediaProber::probe(const std::wstring& pathOrUrl) {
     info.artist = dictValue(fmt.ctx->metadata, "artist");
     info.album = dictValue(fmt.ctx->metadata, "album");
     const AVDictionaryEntry* tag = nullptr;
+#if LIBAVUTIL_VERSION_MAJOR >= 58
     while ((tag = av_dict_iterate(fmt.ctx->metadata, tag))) {
+#else
+    while ((tag = av_dict_get(fmt.ctx->metadata, "", tag, AV_DICT_IGNORE_SUFFIX))) {
+#endif
         if (tag->key && tag->value) {
             info.metadata.emplace_back(fromUtf8(tag->key), fromUtf8(tag->value));
         }

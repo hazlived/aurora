@@ -622,9 +622,9 @@ MediaInfo MpvPlaybackEngine::mediaInfo() const {
     if (!player_) return info;
     double position = 0.0, duration = 0.0;
     if (mpv_get_property(player_, "time-pos", MPV_FORMAT_DOUBLE, &position) >= 0 && std::isfinite(position) && position > 0.0)
-        info.position100ns = static_cast<ULONGLONG>(position * 10000000.0);
+        info.position100ns = static_cast<std::uint64_t>(position * 10000000.0);
     if (mpv_get_property(player_, "duration", MPV_FORMAT_DOUBLE, &duration) >= 0 && std::isfinite(duration) && duration > 0.0)
-        info.duration100ns = static_cast<ULONGLONG>(duration * 10000000.0);
+        info.duration100ns = static_cast<std::uint64_t>(duration * 10000000.0);
     int64_t videoTrack = 0;
     if (mpv_get_property(player_, "vid", MPV_FORMAT_INT64, &videoTrack) >= 0) {
         if (videoTrack <= 0) info.hasVideo = false;
@@ -1006,7 +1006,7 @@ void MpvPlaybackEngine::refreshMediaDetails() {
 
     double duration = 0.0;
     if (mpv_get_property(player_, "duration", MPV_FORMAT_DOUBLE, &duration) >= 0 && std::isfinite(duration) && duration > 0.0) {
-        cachedInfo_.duration100ns = static_cast<ULONGLONG>(duration * 10000000.0);
+        cachedInfo_.duration100ns = static_cast<std::uint64_t>(duration * 10000000.0);
     }
 
     mpv_node node{};
