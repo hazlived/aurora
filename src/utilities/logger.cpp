@@ -4,6 +4,7 @@
 
 #include <chrono>
 #include <ctime>
+#include <cwchar>
 #include <deque>
 #include <fstream>
 #include <mutex>

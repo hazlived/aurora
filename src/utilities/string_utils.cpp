@@ -7,7 +7,9 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <cwchar>
 #include <cwctype>
 #include <iomanip>
 #include <sstream>

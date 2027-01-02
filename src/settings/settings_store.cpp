@@ -3,6 +3,7 @@
 #include "../utilities/string_utils.h"
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <map>

@@ -4,7 +4,11 @@
 #include "../utilities/logger.h"
 #include "../utilities/string_utils.h"
 
+#ifdef _WIN32
 #include <objbase.h>
+#endif
+#include <cstdint>
+#include <cwchar>
 #include <vector>
 
 namespace aurora {
@@ -43,7 +47,9 @@ void LibraryScanner::startScan(const std::filesystem::path& folder,
     running_.store(true);
 
     worker_ = std::thread([this, folder, db, thumbDir, onProgress = std::move(onProgress)]() {
+#ifdef _WIN32
         CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+#endif
         ScanProgress prog;
         std::vector<std::filesystem::path> files;
         std::error_code ec;
@@ -99,7 +105,9 @@ void LibraryScanner::startScan(const std::filesystem::path& folder,
         prog.finished = true;
         running_.store(false);
         if (onProgress) onProgress(prog);
+#ifdef _WIN32
         CoUninitialize();
+#endif
     });
 }
 

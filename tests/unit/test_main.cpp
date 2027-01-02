@@ -22,6 +22,7 @@
 #include <windows.h>
 #endif
 
+#include <algorithm>
 #include <clocale>
 #include <chrono>
 #include <filesystem>

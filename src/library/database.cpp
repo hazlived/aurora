@@ -9,7 +9,9 @@
 #include <sqlite3.h>
 #endif
 #include <chrono>
+#include <cstdint>
 #include <ctime>
+#include <cwchar>
 #include <filesystem>
 #include <unordered_map>
 

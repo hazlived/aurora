@@ -20,9 +20,14 @@ extern "C" {
 #endif
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+
+#ifndef AV_PROFILE_UNKNOWN
+#define AV_PROFILE_UNKNOWN FF_PROFILE_UNKNOWN
+#endif
 
 namespace aurora {
 namespace {
@@ -116,7 +121,7 @@ Result<MediaInfo> MediaProber::probe(const std::wstring& pathOrUrl) {
         info.containerLongName = fromUtf8(fmt.ctx->iformat->long_name);
     }
     if (fmt.ctx->duration != AV_NOPTS_VALUE && fmt.ctx->duration > 0) {
-        info.duration100ns = static_cast<ULONGLONG>(fmt.ctx->duration) * 10ULL;
+        info.duration100ns = static_cast<std::uint64_t>(fmt.ctx->duration) * 10ULL;
     }
     info.overallBitrate = fmt.ctx->bit_rate;
 
@@ -202,11 +207,20 @@ Result<MediaInfo> MediaProber::probe(const std::wstring& pathOrUrl) {
         } else if (par->codec_type == AVMEDIA_TYPE_AUDIO) {
             s.type = TrackType::Audio;
             s.sampleRate = par->sample_rate;
+#if LIBAVUTIL_VERSION_INT >= AV_VERSION_INT(57, 28, 100)
             s.channels = par->ch_layout.nb_channels;
             char layoutBuf[128]{};
             if (av_channel_layout_describe(&par->ch_layout, layoutBuf, sizeof(layoutBuf)) >= 0) {
                 s.channelLayout = fromUtf8(layoutBuf);
             }
+#else
+            s.channels = par->channels;
+            char layoutBuf[128]{};
+            av_get_channel_layout_string(layoutBuf, sizeof(layoutBuf), par->channels, par->channel_layout);
+            if (layoutBuf[0] != '\0') {
+                s.channelLayout = fromUtf8(layoutBuf);
+            }
+#endif
             if (!info.hasAudio) {
                 info.hasAudio = true;
                 info.audioCodec = s.codec;
@@ -254,7 +268,11 @@ Result<VideoFrameBgra> MediaProber::extractFrame(const std::wstring& filePath, d
     }
 
     int videoIdx = -1;
+#if LIBAVFORMAT_VERSION_MAJOR >= 59
     const AVCodec* decoder = nullptr;
+#else
+    AVCodec* decoder = nullptr;
+#endif
     videoIdx = av_find_best_stream(fmt.ctx, AVMEDIA_TYPE_VIDEO, -1, -1, &decoder, 0);
     if (videoIdx < 0 || !decoder) {
         return Result<VideoFrameBgra>::failure(makeError(MediaErrorCode::UnsupportedCodec, L"No decodable video stream found."));
@@ -451,7 +469,11 @@ Result<VideoFrameBgra> MediaProber::decodeImageFromUrl(const std::wstring& image
 
         if (avformat_open_input(&fmt.ctx, "", nullptr, nullptr) >= 0 && fmt.ctx &&
             avformat_find_stream_info(fmt.ctx, nullptr) >= 0) {
+#if LIBAVFORMAT_VERSION_MAJOR >= 59
             const AVCodec* decCodec = nullptr;
+#else
+            AVCodec* decCodec = nullptr;
+#endif
             const int vIdx = av_find_best_stream(fmt.ctx, AVMEDIA_TYPE_VIDEO, -1, -1, &decCodec, 0);
             if (vIdx >= 0 && decCodec) {
                 CodecContextGuard dec;
