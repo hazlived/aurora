@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <clocale>
 #include <cstdio>
+#include <locale>
 #include <memory>
 #include <string>
 #include <vector>
@@ -18,7 +19,20 @@ struct AppContext {
 };
 
 void ensureMpvLocale() {
-    // libmpv requires LC_NUMERIC="C" regardless of host desktop locale
+    // Use UTF-8 ctype so std::filesystem::path supports non-ASCII filenames even when LANG=C,
+    // while keeping LC_NUMERIC="C" required by libmpv.
+    if (!std::setlocale(LC_CTYPE, "C.UTF-8")) {
+        if (!std::setlocale(LC_CTYPE, "en_US.UTF-8")) {
+            std::setlocale(LC_CTYPE, "");
+        }
+    }
+    try {
+        std::locale::global(std::locale(std::locale::classic(), "C.UTF-8", std::locale::ctype));
+    } catch (...) {
+        try {
+            std::locale::global(std::locale(std::locale::classic(), "", std::locale::ctype));
+        } catch (...) {}
+    }
     std::setlocale(LC_NUMERIC, "C");
 }
 

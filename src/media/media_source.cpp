@@ -157,10 +157,12 @@ Result<MediaSource> MediaSource::parse(const std::wstring& rawInput) {
     // Convert file:// URL to local path
     if (toLower(input).rfind(L"file://", 0) == 0) {
         std::wstring pathPart = input.substr(7);
+#ifdef _WIN32
         if (!pathPart.empty() && pathPart.front() == L'/' && pathPart.size() > 2 && pathPart[2] == L':') {
             pathPart.erase(pathPart.begin());
         }
         std::replace(pathPart.begin(), pathPart.end(), L'/', L'\\');
+#endif
         input = pathPart;
     }
 

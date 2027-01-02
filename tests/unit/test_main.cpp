@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <clocale>
 #include <chrono>
+#include <locale>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -773,6 +774,20 @@ void testPlatformIntegrationAndReliabilityStress() {
 }  // namespace
 
 int main() {
+#ifndef _WIN32
+    if (!std::setlocale(LC_CTYPE, "C.UTF-8")) {
+        if (!std::setlocale(LC_CTYPE, "en_US.UTF-8")) {
+            std::setlocale(LC_CTYPE, "");
+        }
+    }
+    try {
+        std::locale::global(std::locale(std::locale::classic(), "C.UTF-8", std::locale::ctype));
+    } catch (...) {
+        try {
+            std::locale::global(std::locale(std::locale::classic(), "", std::locale::ctype));
+        } catch (...) {}
+    }
+#endif
     std::setlocale(LC_NUMERIC, "C");
 #ifdef _WIN32
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
