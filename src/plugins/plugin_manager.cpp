@@ -26,8 +26,8 @@ std::string jsonField(const std::string& json, const std::string& key) {
 
 PluginManager::PluginManager(const std::filesystem::path& pluginsRoot, const std::filesystem::path& trustIniPath) {
     const std::filesystem::path base = platform::configDir();
-    pluginsRoot_ = pluginsRoot.empty() ? (base / L"plugins") : pluginsRoot;
-    trustIniPath_ = trustIniPath.empty() ? (base / L"plugins_trust.ini") : trustIniPath;
+    pluginsRoot_ = pluginsRoot.empty() ? (base / "plugins") : pluginsRoot;
+    trustIniPath_ = trustIniPath.empty() ? (base / "plugins_trust.ini") : trustIniPath;
 
     std::error_code ec;
     std::filesystem::create_directories(pluginsRoot_, ec);
@@ -44,7 +44,7 @@ std::vector<PluginManifest> PluginManager::discoverPlugins() const {
     const ini::Document trustDoc = ini::parseFile(trustIniPath_);
     for (const auto& entry : std::filesystem::directory_iterator(pluginsRoot_, ec)) {
         if (!entry.is_directory(ec)) continue;
-        const auto manifestPath = entry.path() / L"manifest.json";
+        const auto manifestPath = entry.path() / "manifest.json";
         if (!std::filesystem::exists(manifestPath, ec)) continue;
 
         std::ifstream in(manifestPath, std::ios::binary);
@@ -52,7 +52,7 @@ std::vector<PluginManifest> PluginManager::discoverPlugins() const {
         std::string json((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 
         PluginManifest m;
-        m.id = entry.path().filename().wstring();
+        m.id = pathToWide(entry.path().filename());
         m.name = fromUtf8(jsonField(json, "name"));
         if (m.name.empty()) m.name = m.id;
         m.version = fromUtf8(jsonField(json, "version"));
@@ -94,7 +94,7 @@ Result<std::wstring> PluginManager::executePlugin(const PluginManifest& plugin, 
             L"Incompatible plugin API version: " + plugin.apiVersion));
     }
 
-    const auto entryPath = (plugin.directory / plugin.entryExecutable).lexically_normal();
+    const auto entryPath = (plugin.directory / pathFromWide(plugin.entryExecutable)).lexically_normal();
     std::error_code ec;
     if (plugin.entryExecutable.empty() || !std::filesystem::exists(entryPath, ec)) {
         return Result<std::wstring>::failure(makeError(MediaErrorCode::FileNotFound, L"Plugin entrypoint not found."));

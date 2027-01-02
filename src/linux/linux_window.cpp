@@ -881,16 +881,16 @@ void LinuxWindow::openSources(const std::vector<std::wstring>& sources) {
     for (const auto& s : sources) {
         const std::wstring clean = trim(s);
         if (clean.empty()) continue;
-        std::filesystem::path p(clean);
+        const std::filesystem::path p = pathFromWide(clean);
         std::error_code ec;
         if (std::filesystem::exists(p, ec) && std::filesystem::is_directory(p, ec)) {
             for (const auto& entry : std::filesystem::recursive_directory_iterator(p, ec)) {
                 if (!entry.is_regular_file(ec)) continue;
-                const std::wstring ext = toLower(entry.path().extension().wstring());
+                const std::wstring ext = toLower(pathToWide(entry.path().extension()));
                 if (MediaSource::isSupportedMediaExtension(ext)) {
-                    auto parsed = MediaSource::parse(entry.path().wstring());
+                    auto parsed = MediaSource::parse(pathToWide(entry.path()));
                     if (parsed.succeeded()) {
-                        playlist_.addItem({parsed.value, entry.path().filename().wstring(), 0.0});
+                        playlist_.addItem({parsed.value, pathToWide(entry.path().filename()), 0.0});
                     }
                 }
             }
@@ -900,7 +900,7 @@ void LinuxWindow::openSources(const std::vector<std::wstring>& sources) {
         if (parsed.succeeded()) {
             const std::wstring title = parsed.value.isNetwork()
                 ? clean
-                : std::filesystem::path(clean).filename().wstring();
+                : pathToWide(pathFromWide(clean).filename());
             playlist_.addItem({parsed.value, title, 0.0});
         }
     }
@@ -930,8 +930,8 @@ void LinuxWindow::startPlaybackForItem(const PlaylistItem& item) {
     }
     hasMediaLoaded_ = true;
     if (settings_.autoDiscoverSubtitles && !item.source.isNetwork()) {
-        for (const auto& sub : discoverLocalSubtitles(item.source.location)) {
-            controller_->addExternalSubtitle(sub.wstring());
+        for (const auto& sub : discoverLocalSubtitles(pathFromWide(item.source.location))) {
+            controller_->addExternalSubtitle(pathToWide(sub));
         }
     }
     requestAudioArtAsync(item.source.location, item.source.thumbnailUrl);

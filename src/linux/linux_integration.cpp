@@ -364,7 +364,7 @@ VoidResult LinuxIntegration::installUserDesktopEntry() {
     }
     std::error_code ec;
     std::filesystem::create_directories(p.parent_path(), ec);
-    const std::string exeUtf8 = toUtf8(platform::executablePath().wstring());
+    const std::string exeUtf8 = toUtf8(pathToWide(platform::executablePath()));
 
     std::ofstream out(p, std::ios::binary | std::ios::trunc);
     if (!out) {

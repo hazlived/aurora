@@ -126,7 +126,7 @@ Result<MediaInfo> MediaProber::probe(const std::wstring& pathOrUrl) {
     info.overallBitrate = fmt.ctx->bit_rate;
 
     std::error_code ec;
-    const std::filesystem::path fsPath(pathOrUrl);
+    const std::filesystem::path fsPath = pathFromWide(pathOrUrl);
     if (std::filesystem::exists(fsPath, ec) && std::filesystem::is_regular_file(fsPath, ec)) {
         info.fileSizeBytes = std::filesystem::file_size(fsPath, ec);
     }
@@ -626,11 +626,11 @@ Result<VideoFrameBgra> MediaProber::extractAlbumArt(const std::wstring& filePath
 
     // Fallback: cover.jpg / cover.png / folder.jpg / folder.png in same folder
     std::error_code ec;
-    const std::filesystem::path dir = std::filesystem::path(filePath).parent_path();
+    const std::filesystem::path dir = pathFromWide(filePath).parent_path();
     for (const wchar_t* name : {L"cover.jpg", L"cover.png", L"folder.jpg", L"folder.png", L"front.jpg", L"front.png"}) {
-        const auto candidate = dir / name;
+        const auto candidate = dir / pathFromWide(name);
         if (std::filesystem::exists(candidate, ec)) {
-            auto frame = extractFrame(candidate.wstring(), 0.0, false, targetSize);
+            auto frame = extractFrame(pathToWide(candidate), 0.0, false, targetSize);
             if (frame.succeeded()) return frame;
         }
     }

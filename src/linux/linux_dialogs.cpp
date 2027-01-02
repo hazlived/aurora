@@ -879,7 +879,7 @@ void showVideoDialog(GtkWindow* parent, PlaybackController& engine, AppSettings&
         if (!f.empty()) {
             c->settings->activeShaders = {f};
             c->engine->setShaders(c->settings->activeShaders);
-            gtk_label_set_text(GTK_LABEL(c->lbl), toUtf8(std::filesystem::path(f).filename().wstring()).c_str());
+            gtk_label_set_text(GTK_LABEL(c->lbl), toUtf8(pathToWide(pathFromWide(f).filename())).c_str());
         }
     }), sctx, [](gpointer d, GClosure*) { delete static_cast<ShaderCtx*>(d); }, static_cast<GConnectFlags>(0));
     g_signal_connect(clearShaderBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
@@ -1362,8 +1362,8 @@ void showDiagnosticsDialog(GtkWindow* parent) {
     gtk_widget_set_margin_start(root, 12);
     gtk_widget_set_margin_end(root, 12);
 
-    const std::filesystem::path logFile = platform::stateDir() / L"aurora.log";
-    std::string text = "Log file: " + toUtf8(logFile.wstring()) + "\n\n";
+    const std::filesystem::path logFile = platform::stateDir() / "aurora.log";
+    std::string text = "Log file: " + toUtf8(pathToWide(logFile)) + "\n\n";
     std::ifstream in(logFile, std::ios::binary);
     if (in) {
         std::string all((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());

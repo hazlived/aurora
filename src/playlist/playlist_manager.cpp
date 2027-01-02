@@ -14,9 +14,9 @@ std::wstring resolveEntryPath(const std::wstring& entry, const std::filesystem::
     const std::wstring trimmed = trim(entry);
     if (trimmed.empty()) return {};
     if (trimmed.find(L"://") != std::wstring::npos) return trimmed;
-    const std::filesystem::path p(trimmed);
-    if (p.is_absolute() || baseDir.empty()) return p.wstring();
-    return (baseDir / p).lexically_normal().wstring();
+    const std::filesystem::path p = pathFromWide(trimmed);
+    if (p.is_absolute() || baseDir.empty()) return pathToWide(p);
+    return pathToWide((baseDir / p).lexically_normal());
 }
 
 }  // namespace
@@ -240,7 +240,7 @@ Result<std::vector<PlaylistItem>> PlaylistManager::parseM3uContent(const std::ws
                 ? MediaSourceKind::DirectUrl
                 : MediaSourceKind::LocalFile;
         }
-        item.displayTitle = !pendingTitle.empty() ? pendingTitle : std::filesystem::path(resolved).filename().wstring();
+        item.displayTitle = !pendingTitle.empty() ? pendingTitle : pathToWide(pathFromWide(resolved).filename());
         item.durationSeconds = std::max(0.0, pendingDuration);
         out.push_back(std::move(item));
         pendingTitle.clear();
@@ -294,7 +294,7 @@ Result<std::vector<PlaylistItem>> PlaylistManager::parsePlsContent(const std::ws
         }
         item.displayTitle = (i < titles.size() && !titles[i].empty())
             ? titles[i]
-            : std::filesystem::path(resolved).filename().wstring();
+            : pathToWide(pathFromWide(resolved).filename());
         out.push_back(std::move(item));
     }
     return Result<std::vector<PlaylistItem>>::success(std::move(out));
@@ -304,7 +304,7 @@ Result<std::vector<PlaylistItem>> PlaylistManager::loadFromFile(const std::files
     std::ifstream in(path, std::ios::binary);
     if (!in) {
         return Result<std::vector<PlaylistItem>>::failure(makeError(
-            MediaErrorCode::FileNotFound, L"Could not open playlist file.", path.wstring()));
+            MediaErrorCode::FileNotFound, L"Could not open playlist file.", pathToWide(path)));
     }
     std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     if (raw.size() >= 3 && static_cast<unsigned char>(raw[0]) == 0xEF &&
@@ -312,7 +312,7 @@ Result<std::vector<PlaylistItem>> PlaylistManager::loadFromFile(const std::files
         raw.erase(0, 3);
     }
     const std::wstring content = fromUtf8(raw);
-    const std::wstring ext = toLower(path.extension().wstring());
+    const std::wstring ext = toLower(pathToWide(path.extension()));
     if (ext == L".pls") {
         return parsePlsContent(content, path.parent_path());
     }
@@ -323,9 +323,9 @@ VoidResult PlaylistManager::saveToFile(const std::vector<PlaylistItem>& items, c
     std::ofstream out(path, std::ios::binary);
     if (!out) {
         return VoidResult::failure(makeError(
-            MediaErrorCode::AccessDenied, L"Could not write playlist file.", path.wstring()));
+            MediaErrorCode::AccessDenied, L"Could not write playlist file.", pathToWide(path)));
     }
-    const std::wstring ext = toLower(path.extension().wstring());
+    const std::wstring ext = toLower(pathToWide(path.extension()));
     std::ostringstream ss;
     if (ext == L".pls") {
         ss << "[playlist]\r\n";

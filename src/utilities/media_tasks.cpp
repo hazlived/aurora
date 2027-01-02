@@ -117,7 +117,7 @@ std::vector<std::wstring> MediaTaskRunner::buildFfmpegArgs(const MediaTaskReques
 
     args.push_back(L"-progress");
     args.push_back(L"pipe:1");
-    args.push_back(req.outputPath.wstring());
+    args.push_back(pathToWide(req.outputPath));
     return args;
 }
 
@@ -133,10 +133,10 @@ VoidResult MediaTaskRunner::generateContactSheet(const std::filesystem::path& vi
 
     std::error_code ec;
     if (!std::filesystem::exists(videoFile, ec)) {
-        return VoidResult::failure(makeError(MediaErrorCode::FileNotFound, L"Source video not found.", videoFile.wstring()));
+        return VoidResult::failure(makeError(MediaErrorCode::FileNotFound, L"Source video not found.", pathToWide(videoFile)));
     }
     if (!allowOverwrite && std::filesystem::exists(outputPng, ec)) {
-        return VoidResult::failure(makeError(MediaErrorCode::AccessDenied, L"Output file already exists.", outputPng.wstring()));
+        return VoidResult::failure(makeError(MediaErrorCode::AccessDenied, L"Output file already exists.", pathToWide(outputPng)));
     }
 
     const int totalTiles = cols * rows;
@@ -146,7 +146,7 @@ VoidResult MediaTaskRunner::generateContactSheet(const std::filesystem::path& vi
 
     for (int i = 0; i < totalTiles; ++i) {
         const double frac = (static_cast<double>(i) + 0.5) / static_cast<double>(totalTiles);
-        auto frameRes = MediaProber::extractFrame(videoFile.wstring(), frac * 0.92 + 0.04, true, tileWidth);
+        auto frameRes = MediaProber::extractFrame(pathToWide(videoFile), frac * 0.92 + 0.04, true, tileWidth);
         if (!frameRes.succeeded()) {
             return VoidResult::failure(frameRes.error);
         }
@@ -199,7 +199,7 @@ VoidResult MediaTaskRunner::start(const MediaTaskRequest& req, std::function<voi
     }
     std::error_code ec;
     if (!req.allowOverwrite && std::filesystem::exists(req.outputPath, ec)) {
-        return VoidResult::failure(makeError(MediaErrorCode::AccessDenied, L"Output file already exists.", req.outputPath.wstring()));
+        return VoidResult::failure(makeError(MediaErrorCode::AccessDenied, L"Output file already exists.", pathToWide(req.outputPath)));
     }
 
     const auto ffmpegExe = findFfmpegExecutable();

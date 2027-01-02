@@ -60,7 +60,7 @@ void LibraryScanner::startScan(const std::filesystem::path& folder,
                  it != std::filesystem::recursive_directory_iterator(); ++it) {
                 if (cancelRequested_.load()) break;
                 if (!it->is_regular_file(ec)) continue;
-                const std::wstring ext = toLower(it->path().extension().wstring());
+                const std::wstring ext = toLower(pathToWide(it->path().extension()));
                 if (MediaSource::isSupportedMediaExtension(ext)) {
                     files.push_back(it->path());
                 }
@@ -75,22 +75,22 @@ void LibraryScanner::startScan(const std::filesystem::path& folder,
                 prog.cancelled = true;
                 break;
             }
-            const auto probed = MediaProber::probe(file.wstring());
+            const auto probed = MediaProber::probe(pathToWide(file));
             if (probed.succeeded()) {
                 std::wstring thumbPath;
                 if (probed.value.hasVideo && !thumbDir.empty()) {
-                    const auto targetThumb = thumbDir / thumbFileNameForPath(file.wstring());
+                    const auto targetThumb = thumbDir / pathFromWide(thumbFileNameForPath(pathToWide(file)));
                     if (!std::filesystem::exists(targetThumb, ec)) {
-                        const auto frame = MediaProber::extractFrame(file.wstring(), 0.2, true, 320);
+                        const auto frame = MediaProber::extractFrame(pathToWide(file), 0.2, true, 320);
                         if (frame.succeeded() && MediaProber::savePngFromBgra(frame.value, targetThumb).succeeded()) {
-                            thumbPath = targetThumb.wstring();
+                            thumbPath = pathToWide(targetThumb);
                         }
                     } else {
-                        thumbPath = targetThumb.wstring();
+                        thumbPath = pathToWide(targetThumb);
                     }
                 }
                 if (db && db->isOpen()) {
-                    db->upsertMediaItem(file.wstring(), probed.value, thumbPath);
+                    db->upsertMediaItem(pathToWide(file), probed.value, thumbPath);
                 }
                 ++prog.indexed;
             } else {

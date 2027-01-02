@@ -45,7 +45,7 @@ void expect(bool condition, const char* expr, const char* file, int line) {
 #define EXPECT(cond) expect(static_cast<bool>(cond), #cond, __FILE__, __LINE__)
 
 std::filesystem::path fixturesDir() {
-    return std::filesystem::path(AURORA_SOURCE_DIR) / L"tests" / L"fixtures" / L"compatibility";
+    return aurora::pathFromWide(AURORA_SOURCE_DIR) / "tests" / "fixtures" / "compatibility";
 }
 
 void testStringAndRedaction() {
@@ -165,7 +165,7 @@ void testMediaSourceParsing() {
     EXPECT(!missing.succeeded());
     EXPECT(missing.error.code == aurora::MediaErrorCode::FileNotFound);
 
-    const auto localMp4 = aurora::MediaSource::parse((fixturesDir() / L"mpeg4-aac.mp4").wstring());
+    const auto localMp4 = aurora::MediaSource::parse(aurora::pathToWide(fixturesDir() / "mpeg4-aac.mp4"));
     EXPECT(localMp4.succeeded());
     EXPECT(localMp4.value.kind == aurora::MediaSourceKind::LocalFile);
 }
@@ -173,61 +173,61 @@ void testMediaSourceParsing() {
 void testMediaProberCompatibility() {
     const auto dir = fixturesDir();
 
-    const auto mp4 = aurora::MediaProber::probe((dir / L"mpeg4-aac.mp4").wstring());
+    const auto mp4 = aurora::MediaProber::probe(aurora::pathToWide(dir / "mpeg4-aac.mp4"));
     EXPECT(mp4.succeeded());
     EXPECT(mp4.value.hasVideo && mp4.value.hasAudio);
     EXPECT(mp4.value.videoCodec == L"mpeg4");
     EXPECT(mp4.value.audioCodec == L"aac");
     EXPECT(mp4.value.videoWidth == 320 && mp4.value.videoHeight == 180);
 
-    const auto mkv = aurora::MediaProber::probe((dir / L"multi-stream.mkv").wstring());
+    const auto mkv = aurora::MediaProber::probe(aurora::pathToWide(dir / "multi-stream.mkv"));
     EXPECT(mkv.succeeded());
     EXPECT(mkv.value.videoTrackCount == 1);
     EXPECT(mkv.value.audioTrackCount == 2);
     EXPECT(mkv.value.subtitleTrackCount == 1);
 
-    const auto flac = aurora::MediaProber::probe((dir / L"audio-only.flac").wstring());
+    const auto flac = aurora::MediaProber::probe(aurora::pathToWide(dir / "audio-only.flac"));
     EXPECT(flac.succeeded());
     EXPECT(!flac.value.hasVideo && flac.value.hasAudio);
     EXPECT(flac.value.audioCodec == L"flac");
 
-    const auto avi = aurora::MediaProber::probe((dir / L"mpeg4-pcm.avi").wstring());
+    const auto avi = aurora::MediaProber::probe(aurora::pathToWide(dir / "mpeg4-pcm.avi"));
     EXPECT(avi.succeeded());
     EXPECT(avi.value.videoCodec == L"mpeg4");
 
-    const auto ogg = aurora::MediaProber::probe((dir / L"audio-opus.ogg").wstring());
+    const auto ogg = aurora::MediaProber::probe(aurora::pathToWide(dir / "audio-opus.ogg"));
     EXPECT(ogg.succeeded());
     EXPECT(ogg.value.audioCodec == L"opus");
 
-    const auto ts = aurora::MediaProber::probe((dir / L"mpeg2-mp2.ts").wstring());
+    const auto ts = aurora::MediaProber::probe(aurora::pathToWide(dir / "mpeg2-mp2.ts"));
     EXPECT(ts.succeeded());
     EXPECT(ts.value.videoCodec == L"mpeg2video");
 
-    const auto uni = aurora::MediaProber::probe((dir / L"unicode-тест-aurora.mp4").wstring());
+    const auto uni = aurora::MediaProber::probe(aurora::pathToWide(dir / aurora::pathFromWide(L"unicode-тест-aurora.mp4")));
     EXPECT(uni.succeeded());
     EXPECT(uni.value.hasVideo);
 
-    const auto truncated = aurora::MediaProber::probe((dir / L"truncated.mp4").wstring());
+    const auto truncated = aurora::MediaProber::probe(aurora::pathToWide(dir / "truncated.mp4"));
     EXPECT(!truncated.succeeded());
 
     // Thumbnail extraction + PNG save
-    const auto frame = aurora::MediaProber::extractFrame((dir / L"mpeg4-aac.mp4").wstring(), 0.25, true, 160);
+    const auto frame = aurora::MediaProber::extractFrame(aurora::pathToWide(dir / "mpeg4-aac.mp4"), 0.25, true, 160);
     EXPECT(frame.succeeded());
     EXPECT(frame.value.width == 160 && frame.value.height == 90);
-    const auto thumbPath = std::filesystem::temp_directory_path() / L"aurora_thumb_test.png";
+    const auto thumbPath = std::filesystem::temp_directory_path() / "aurora_thumb_test.png";
     const auto saved = aurora::MediaProber::savePngFromBgra(frame.value, thumbPath);
     EXPECT(saved.succeeded());
     std::error_code ec;
     EXPECT(std::filesystem::exists(thumbPath, ec));
 
     // Sidecar cover art extraction for spinning vinyl audio UI
-    const auto artDir = std::filesystem::temp_directory_path() / L"aurora_art_test";
+    const auto artDir = std::filesystem::temp_directory_path() / "aurora_art_test";
     std::filesystem::create_directories(artDir, ec);
-    const auto audioCopy = artDir / L"track.flac";
-    const auto coverCopy = artDir / L"cover.png";
-    std::filesystem::copy_file(dir / L"audio-only.flac", audioCopy, std::filesystem::copy_options::overwrite_existing, ec);
+    const auto audioCopy = artDir / "track.flac";
+    const auto coverCopy = artDir / "cover.png";
+    std::filesystem::copy_file(dir / "audio-only.flac", audioCopy, std::filesystem::copy_options::overwrite_existing, ec);
     std::filesystem::copy_file(thumbPath, coverCopy, std::filesystem::copy_options::overwrite_existing, ec);
-    const auto artRes = aurora::MediaProber::extractAlbumArt(audioCopy.wstring(), 120);
+    const auto artRes = aurora::MediaProber::extractAlbumArt(aurora::pathToWide(audioCopy), 120);
     EXPECT(artRes.succeeded());
     EXPECT(artRes.value.width == 120 && artRes.value.height > 0 && !artRes.value.pixels.empty());
     std::filesystem::remove_all(artDir, ec);
@@ -256,7 +256,7 @@ void testHeadlessMpvPlayback() {
     };
 
     // 1. Multi-stream MKV: check tracks, track switching, external sub, seek, rate, pause
-    const auto mkvSrc = aurora::MediaSource::parse((fixturesDir() / L"multi-stream.mkv").wstring());
+    const auto mkvSrc = aurora::MediaSource::parse(aurora::pathToWide(fixturesDir() / "multi-stream.mkv"));
     EXPECT(mkvSrc.succeeded());
     EXPECT(ctrl.openMedia(mkvSrc.value).succeeded());
     pumpEvents(3000);
@@ -274,9 +274,9 @@ void testHeadlessMpvPlayback() {
     EXPECT(ctrl.setEqualizer(eq, false).succeeded());
     EXPECT(ctrl.setAudioChannelLayout(L"stereo").succeeded());
     EXPECT(ctrl.setReplayGain(L"track").succeeded());
-    EXPECT(ctrl.addExternalSubtitle((fixturesDir() / L"fixture.srt").wstring()).succeeded());
-    EXPECT(ctrl.addExternalSubtitle((fixturesDir() / L"fixture.ass").wstring()).succeeded());
-    EXPECT(ctrl.addExternalSubtitle((fixturesDir() / L"fixture.vtt").wstring()).succeeded());
+    EXPECT(ctrl.addExternalSubtitle(aurora::pathToWide(fixturesDir() / "fixture.srt")).succeeded());
+    EXPECT(ctrl.addExternalSubtitle(aurora::pathToWide(fixturesDir() / "fixture.ass")).succeeded());
+    EXPECT(ctrl.addExternalSubtitle(aurora::pathToWide(fixturesDir() / "fixture.vtt")).succeeded());
     EXPECT(ctrl.setSubtitleDelay(-0.2).succeeded());
     aurora::SubtitleStyle subStyle;
     subStyle.fontSize = 36;
@@ -294,8 +294,8 @@ void testHeadlessMpvPlayback() {
     const auto badShader = ctrl.setShaders({L"C:\\nonexistent_shader_1234.glsl"});
     EXPECT(!badShader.succeeded());
     EXPECT(badShader.error.code == aurora::MediaErrorCode::FileNotFound);
-    const auto shaderPath = std::filesystem::path(AURORA_SOURCE_DIR) / L"assets" / L"shaders" / L"aurora-sharpen.glsl";
-    EXPECT(ctrl.setShaders({shaderPath.wstring()}).succeeded());
+    const auto shaderPath = aurora::pathFromWide(AURORA_SOURCE_DIR) / "assets" / "shaders" / "aurora-sharpen.glsl";
+    EXPECT(ctrl.setShaders({aurora::pathToWide(shaderPath)}).succeeded());
     EXPECT(ctrl.setShaders({}).succeeded());
     EXPECT(ctrl.setPlaybackRate(1.5).succeeded());
     EXPECT(ctrl.pause().succeeded());
@@ -304,7 +304,7 @@ void testHeadlessMpvPlayback() {
     EXPECT(ctrl.state() == aurora::PlaybackState::Idle);
 
     // 2. Audio-only FLAC: check volume boost (200%) & replay-after-EOF
-    const auto flacSrc = aurora::MediaSource::parse((fixturesDir() / L"audio-only.flac").wstring());
+    const auto flacSrc = aurora::MediaSource::parse(aurora::pathToWide(fixturesDir() / "audio-only.flac"));
     EXPECT(ctrl.openMedia(flacSrc.value).succeeded());
     pumpEvents(3000);
     EXPECT(ctrl.state() == aurora::PlaybackState::Playing);
@@ -331,7 +331,7 @@ void testHeadlessMpvPlayback() {
 
     // 3. Truncated / invalid media produces Error instead of crashing
     aurora::MediaSource badSrc;
-    badSrc.location = (fixturesDir() / L"truncated.mp4").wstring();
+    badSrc.location = aurora::pathToWide(fixturesDir() / "truncated.mp4");
     badSrc.kind = aurora::MediaSourceKind::LocalFile;
     EXPECT(ctrl.openMedia(badSrc).succeeded());
     for (int elapsed = 0; elapsed < 2500; elapsed += 25) {
@@ -583,7 +583,7 @@ void testDatabaseAndLibraryScanner() {
     EXPECT(db.open(tempRoot / L"library.db").succeeded());
     EXPECT(db.schemaVersion() == 1);
 
-    const auto mp4Path = (fixturesDir() / L"mpeg4-aac.mp4").wstring();
+    const auto mp4Path = aurora::pathToWide(fixturesDir() / "mpeg4-aac.mp4");
     const auto info = aurora::MediaProber::probe(mp4Path);
     EXPECT(info.succeeded());
     EXPECT(db.upsertMediaItem(mp4Path, info.value).succeeded());
@@ -652,7 +652,7 @@ void testUtilitiesProfilesAndPlugins() {
     const auto outFlac = tempRoot / L"extracted.flac";
     aurora::MediaTaskRequest req;
     req.kind = aurora::MediaTaskKind::ExtractAudioFlac;
-    req.inputSource = (fixturesDir() / L"mpeg4-aac.mp4").wstring();
+    req.inputSource = aurora::pathToWide(fixturesDir() / "mpeg4-aac.mp4");
     req.outputPath = outFlac;
     req.expectedDurationSec = 12.0;
 
@@ -675,7 +675,7 @@ void testUtilitiesProfilesAndPlugins() {
     }
     EXPECT(finalProg.error.ok());
     EXPECT(std::filesystem::exists(outFlac, ec));
-    const auto probedFlac = aurora::MediaProber::probe(outFlac.wstring());
+    const auto probedFlac = aurora::MediaProber::probe(aurora::pathToWide(outFlac));
     EXPECT(probedFlac.succeeded() && probedFlac.value.audioCodec == L"flac");
 
     // 3. ProfileManager
@@ -754,8 +754,8 @@ void testPlatformIntegrationAndReliabilityStress() {
     // Repeated open/close/seek reliability stress loop
     aurora::PlaybackController ctrl(std::make_unique<aurora::MpvPlaybackEngine>());
     EXPECT(ctrl.initialize(nullptr, nullptr).succeeded());
-    const auto mp4 = aurora::MediaSource::parse((fixturesDir() / L"mpeg4-aac.mp4").wstring()).value;
-    const auto mkv = aurora::MediaSource::parse((fixturesDir() / L"multi-stream.mkv").wstring()).value;
+    const auto mp4 = aurora::MediaSource::parse(aurora::pathToWide(fixturesDir() / "mpeg4-aac.mp4")).value;
+    const auto mkv = aurora::MediaSource::parse(aurora::pathToWide(fixturesDir() / "multi-stream.mkv")).value;
     for (int iter = 0; iter < 5; ++iter) {
         EXPECT(ctrl.openMedia(iter % 2 == 0 ? mp4 : mkv).succeeded());
         for (int ms = 0; ms < 1500; ms += 25) {

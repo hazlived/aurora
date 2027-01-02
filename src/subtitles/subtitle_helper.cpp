@@ -15,7 +15,7 @@ std::vector<std::filesystem::path> discoverLocalSubtitles(const std::filesystem:
     }
 
     const std::filesystem::path dir = mediaFile.parent_path();
-    const std::wstring stemLower = toLower(mediaFile.stem().wstring());
+    const std::wstring stemLower = toLower(pathToWide(mediaFile.stem()));
     if (stemLower.empty()) return found;
 
     std::set<std::wstring> seen;
@@ -23,11 +23,11 @@ std::vector<std::filesystem::path> discoverLocalSubtitles(const std::filesystem:
         if (!std::filesystem::exists(folder, ec) || !std::filesystem::is_directory(folder, ec)) return;
         for (const auto& entry : std::filesystem::directory_iterator(folder, ec)) {
             if (!entry.is_regular_file(ec)) continue;
-            const std::wstring ext = toLower(entry.path().extension().wstring());
+            const std::wstring ext = toLower(pathToWide(entry.path().extension()));
             if (!MediaSource::isSupportedSubtitleExtension(ext)) continue;
-            const std::wstring candidateStem = toLower(entry.path().stem().wstring());
+            const std::wstring candidateStem = toLower(pathToWide(entry.path().stem()));
             if (requireStemPrefix && candidateStem.rfind(stemLower, 0) != 0) continue;
-            const std::wstring canonical = toLower(entry.path().wstring());
+            const std::wstring canonical = toLower(pathToWide(entry.path()));
             if (seen.insert(canonical).second) {
                 found.push_back(entry.path());
             }

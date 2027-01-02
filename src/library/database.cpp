@@ -63,7 +63,7 @@ VoidResult Database::open(const std::filesystem::path& dbPath) {
     std::error_code ec;
     std::filesystem::create_directories(target.parent_path(), ec);
 
-    const std::string utf8Path = toUtf8(target.wstring());
+    const std::string utf8Path = toUtf8(pathToWide(target));
     if (sqlite3_open_v2(utf8Path.c_str(), &db_, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nullptr) != SQLITE_OK) {
         const std::wstring errMsg = db_ ? fromUtf8(sqlite3_errmsg(db_)) : L"Unknown SQLite open error";
         close();
@@ -220,9 +220,9 @@ VoidResult Database::runMigrations() {
 
 Result<std::int64_t> Database::upsertMediaItem(const std::wstring& path, const MediaInfo& info, const std::wstring& thumbPath) {
     if (!db_) return Result<std::int64_t>::failure(makeError(MediaErrorCode::DatabaseError, L"Database is not open."));
-    const std::filesystem::path fsPath(path);
-    const std::wstring filename = fsPath.filename().wstring();
-    const std::wstring title = !info.title.empty() ? info.title : fsPath.stem().wstring();
+    const std::filesystem::path fsPath = pathFromWide(path);
+    const std::wstring filename = pathToWide(fsPath.filename());
+    const std::wstring title = !info.title.empty() ? info.title : pathToWide(fsPath.stem());
     const std::wstring mediaType = info.hasVideo ? L"video" : L"audio";
     const double durationSec = static_cast<double>(info.duration100ns) / 10000000.0;
     const std::wstring now = utcNowIso8601();
@@ -445,7 +445,7 @@ VoidResult Database::recordPlayback(const std::wstring& location, const std::wst
         return VoidResult::failure(makeError(MediaErrorCode::DatabaseError, L"Failed to record playback history."));
     }
     bindText(st.stmt, 1, safeLoc);
-    bindText(st.stmt, 2, title.empty() ? std::filesystem::path(safeLoc).filename().wstring() : title);
+    bindText(st.stmt, 2, title.empty() ? pathToWide(pathFromWide(safeLoc).filename()) : title);
     bindText(st.stmt, 3, now);
     sqlite3_bind_double(st.stmt, 4, positionSec);
     sqlite3_bind_double(st.stmt, 5, durationSec);

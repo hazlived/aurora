@@ -221,7 +221,7 @@ Result<MediaSource> MediaSource::parse(const std::wstring& rawInput) {
 
     // Local filesystem path (including SMB UNC path \\server\share\file)
     std::error_code ec;
-    const std::filesystem::path fsPath(input);
+    const std::filesystem::path fsPath = pathFromWide(input);
     if (!std::filesystem::exists(fsPath, ec)) {
         return Result<MediaSource>::failure(makeError(
             MediaErrorCode::FileNotFound,
@@ -231,12 +231,12 @@ Result<MediaSource> MediaSource::parse(const std::wstring& rawInput) {
     }
 
     MediaSource src;
-    src.location = fsPath.wstring();
-    src.title = fsPath.filename().wstring();
+    src.location = pathToWide(fsPath);
+    src.title = pathToWide(fsPath.filename());
     if (std::filesystem::is_directory(fsPath, ec)) {
         src.kind = MediaSourceKind::Folder;
     } else {
-        const std::wstring ext = toLower(fsPath.extension().wstring());
+        const std::wstring ext = toLower(pathToWide(fsPath.extension()));
         if (isSupportedPlaylistExtension(ext)) {
             src.kind = MediaSourceKind::PlaylistFile;
         } else {

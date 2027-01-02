@@ -39,14 +39,14 @@ void rotateIfNeededLocked() {
     if (ec || sz < MaxLogFileBytes) return;
 
     const auto parent = g_logPath.parent_path();
-    const auto stem = g_logPath.stem().wstring();
-    const auto ext = g_logPath.extension().wstring();
+    const auto stem = pathToWide(g_logPath.stem());
+    const auto ext = pathToWide(g_logPath.extension());
 
     for (int i = MaxRotatedFiles; i >= 1; --i) {
         const auto src = (i == 1)
             ? g_logPath
-            : (parent / (stem + L"." + std::to_wstring(i - 1) + ext));
-        const auto dst = parent / (stem + L"." + std::to_wstring(i) + ext);
+            : (parent / pathFromWide(stem + L"." + std::to_wstring(i - 1) + ext));
+        const auto dst = parent / pathFromWide(stem + L"." + std::to_wstring(i) + ext);
         if (std::filesystem::exists(dst, ec)) {
             std::filesystem::remove(dst, ec);
         }

@@ -708,7 +708,7 @@ std::vector<std::wstring> YtdlpResolver::buildResolveArgs(const std::filesystem:
                                                           const YtdlpResolveOptions& options) {
     const bool playlistMode = isLikelyPlaylistOnlyUrl(cleanUrl);
     std::vector<std::wstring> args = {
-        exe.wstring(),
+        pathToWide(exe),
         playlistMode ? L"--flat-playlist" : L"--no-playlist",
         L"--no-warnings",
         L"--dump-single-json",
@@ -730,14 +730,14 @@ std::vector<std::wstring> YtdlpResolver::buildResolveArgs(const std::filesystem:
 #endif
     if (!exe.empty() && std::filesystem::exists(ffmpegInDir, ec)) {
         args.push_back(L"--ffmpeg-location");
-        args.push_back(exe.parent_path().wstring());
+        args.push_back(pathToWide(exe.parent_path()));
     }
 
     std::wstring jsRuntimeName;
     const auto jsRuntimeExe = findJsRuntime(&jsRuntimeName);
     if (!jsRuntimeExe.empty() && !jsRuntimeName.empty()) {
         args.push_back(L"--js-runtimes");
-        args.push_back(jsRuntimeName + L":" + jsRuntimeExe.wstring());
+        args.push_back(jsRuntimeName + L":" + pathToWide(jsRuntimeExe));
     }
 
     const std::wstring cookiesFile = trim(options.cookiesFile);
